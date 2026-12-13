@@ -1,0 +1,40 @@
+# Dependências
+node_modules/
+
+# Build do Vite e TypeScript
+dist/
+dist-ssr/
+.vite/
+*.tsbuildinfo
+*.local
+
+# Playwright / testes no navegador
+test-results/
+playwright-report/
+blob-report/
+playwright/.cache/
+
+# Logs e ambiente
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+.env
+.env.*
+
+# Sistema operacional e editores
+.DS_Store
+Thumbs.db
+Desktop.ini
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.swp
+*.swo
+
+# Opcional: descomente se não quiser versionar os relatórios do smoke test
+# artifacts/
+
+# Opcional: pastas temporárias ao testar o cli.mjs manualmente na raiz
+# resultado/
