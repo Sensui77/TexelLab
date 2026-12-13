@@ -1,0 +1,83 @@
+{
+  "engine": "TexelLab 2.0",
+  "tests": [
+    {
+      "material": "Tijolo aparente",
+      "dimensions": [
+        256,
+        256
+      ],
+      "colors": 8,
+      "sourceChecksum": "verified",
+      "palette": "exact",
+      "deterministic": true,
+      "mosaic": "9 identical tiles",
+      "sha256": "14c2051dea9ed0433c38d735874e616a64be93cb17387959641f71d747d6cb10"
+    },
+    {
+      "material": "Pedra com musgo",
+      "dimensions": [
+        256,
+        256
+      ],
+      "colors": 7,
+      "sourceChecksum": "verified",
+      "palette": "exact",
+      "deterministic": true,
+      "mosaic": "9 identical tiles",
+      "sha256": "4e9eab8847408d0b564d4be28118f452c8e55e0cb3c18c87463821948bd31bdc"
+    },
+    {
+      "material": "Madeira rústica",
+      "dimensions": [
+        256,
+        256
+      ],
+      "colors": 8,
+      "sourceChecksum": "verified",
+      "palette": "exact",
+      "deterministic": true,
+      "mosaic": "9 identical tiles",
+      "sha256": "128c3cd7b2f4518a7a93676d9ddc4bedd6474cee8f585318770f15c8a6cbf0d9"
+    },
+    {
+      "material": "Azulejo floral",
+      "dimensions": [
+        256,
+        256
+      ],
+      "colors": 8,
+      "sourceChecksum": "verified",
+      "palette": "exact",
+      "deterministic": true,
+      "mosaic": "9 identical tiles",
+      "sha256": "45a678ba56abf6322488e65251305d42459044f510a7dbd82d96c864ff5e7e77"
+    },
+    {
+      "material": "Metal oxidado",
+      "dimensions": [
+        256,
+        256
+      ],
+      "colors": 8,
+      "sourceChecksum": "verified",
+      "palette": "exact",
+      "deterministic": true,
+      "mosaic": "9 identical tiles",
+      "sha256": "224089112b56064f6f2508bbe957958dc628760a935343ec67478f9053f79f7c"
+    },
+    {
+      "material": "Reboco antigo",
+      "dimensions": [
+        256,
+        256
+      ],
+      "colors": 7,
+      "sourceChecksum": "verified",
+      "palette": "exact",
+      "deterministic": true,
+      "mosaic": "9 identical tiles",
+      "sha256": "3f6fd8e8f2cd93678056d2133c3795bcdf1be947cca3198232855fb01cd69821"
+    }
+  ]
+}

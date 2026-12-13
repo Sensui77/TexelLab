@@ -1,0 +1,20 @@
+{
+  "id": "stone",
+  "name": "Pedra com musgo",
+  "category": "Rocha",
+  "profile": "stone",
+  "size": 256,
+  "simplify": 68,
+  "dither": 14,
+  "relief": 52,
+  "palette": [
+    "#363a30",
+    "#626753",
+    "#919680",
+    "#babca0",
+    "#293b29",
+    "#4a602f",
+    "#738641",
+    "#a4ae6a"
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "passed": 11,
+  "tests": [
+    "Six real materials switch original, output, and preset",
+    "Comparison divider works with pointer and keyboard",
+    "Mosaic, isolated result, expanded view, and Escape",
+    "All live parameters render a real 128px output using the edited palette",
+    "Complete download contains matching PNGs, GPL, recipe, and source",
+    "Settings persist and reset restores the tested preset",
+    "Library search, category filters, original images, and all source credits",
+    "Annotated pipeline, material anatomy, test report, and runnable script",
+    "Upload validation, real photo processing, persistent material, and optional matched borders",
+    "No horizontal overflow at five desktop, tablet, and mobile widths",
+    "No browser runtime or console errors"
+  ],
+  "errors": []
+}

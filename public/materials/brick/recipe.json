@@ -1,0 +1,20 @@
+{
+  "id": "brick",
+  "name": "Tijolo aparente",
+  "category": "Alvenaria",
+  "profile": "brick",
+  "size": 256,
+  "simplify": 72,
+  "dither": 18,
+  "relief": 48,
+  "palette": [
+    "#422a2b",
+    "#63382f",
+    "#854536",
+    "#a6573f",
+    "#bc7150",
+    "#d39466",
+    "#dfb889",
+    "#efd4a7"
+  ]
+}

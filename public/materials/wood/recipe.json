@@ -1,0 +1,20 @@
+{
+  "id": "wood",
+  "name": "Madeira rústica",
+  "category": "Madeira",
+  "profile": "wood",
+  "size": 256,
+  "simplify": 56,
+  "dither": 12,
+  "relief": 43,
+  "palette": [
+    "#352b25",
+    "#54402f",
+    "#755438",
+    "#906a42",
+    "#aa8454",
+    "#bf9e68",
+    "#d0b583",
+    "#e2cda3"
+  ]
+}

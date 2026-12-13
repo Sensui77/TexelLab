@@ -1,0 +1,116 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import { chromium } from '@playwright/test';
+import sharp from 'sharp';
+import { unzipSync } from 'fflate';
+
+const base = process.env.BASE_URL || 'http://localhost:4173';
+await fs.mkdir('artifacts', { recursive: true });
+const browser = await chromium.launch();
+const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
+const errors = [];
+page.on('pageerror', e => errors.push(e.message));
+page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+const results = [];
+const pass = (name) => { results.push(name); console.log('PASS', name); };
+const materials = JSON.parse(await fs.readFile('src/data/materials.json', 'utf8'));
+const download = async (name, button, ext) => {
+  const promise = page.waitForEvent('download');
+  await button.click();
+  const d = await promise;
+  assert(d.suggestedFilename().endsWith(ext));
+  const file = 'artifacts/' + name + ext;
+  await d.saveAs(file); return fs.readFile(file);
+};
+try {
+  await page.goto(base); await page.waitForLoadState('networkidle');
+  assert.equal(await page.locator('.material-card').count(), 6);
+  for (const m of materials) {
+    await page.getByRole('button', { name: 'Abrir ' + m.name, exact: true }).click();
+    assert.equal(await page.locator('.file-name strong').textContent(), m.name);
+    assert.equal(await page.locator('.stage-image.pixelated').getAttribute('src'), m.result);
+  }
+  pass('Six real materials switch original, output, and preset');
+  await page.getByRole('button', { name: 'Abrir Tijolo aparente', exact: true }).click();
+  const divider = page.getByRole('slider', { name: 'Divisor entre original e ilustrada' });
+  await divider.focus(); await page.keyboard.press('ArrowRight'); assert.equal(await divider.getAttribute('aria-valuenow'), '52');
+  const bounds = await page.locator('.comparison-stage').boundingBox();
+  await page.mouse.move(bounds.x + bounds.width * 0.52, bounds.y + bounds.height / 2); await page.mouse.down();
+  await page.mouse.move(bounds.x + bounds.width * 0.3, bounds.y + bounds.height / 2, { steps: 6 }); await page.mouse.up();
+  assert.equal(await divider.getAttribute('aria-valuenow'), '30'); pass('Comparison divider works with pointer and keyboard');
+  await page.getByRole('button', { name: 'Mosaico', exact: true }).click(); assert.equal(await page.locator('.mosaic-square img').count(), 9);
+  await page.getByRole('button', { name: 'Ampliar visualizador' }).click(); assert(await page.getByRole('dialog').isVisible());
+  await page.getByRole('dialog').getByRole('button', { name: 'Resultado', exact: true }).click(); await page.keyboard.press('Escape');
+  assert.equal(await page.getByRole('dialog').count(), 0); pass('Mosaic, isolated result, expanded view, and Escape');
+  await page.getByLabel('Resolução de saída').selectOption('128');
+  await page.getByRole('slider', { name: 'Simplificação', exact: true }).fill('80');
+  await page.getByRole('slider', { name: 'Relevo', exact: true }).fill('65');
+  await page.getByRole('slider', { name: 'Dithering', exact: true }).fill('30');
+  await page.getByLabel('Cor 1 da paleta', { exact: true }).fill('#203040');
+  await page.waitForFunction(() => document.querySelector('.stage-image.pixelated')?.getAttribute('src')?.startsWith('blob:'));
+  await page.getByRole('button', { name: 'Exportar textura', exact: true }).click();
+  const png = await download('browser-result', page.getByRole('button', { name: 'Baixar PNG' }), '.png');
+  const meta = await sharp(png).metadata(); assert.equal(meta.width, 128); assert.equal(meta.height, 128);
+  const raw = await sharp(png).removeAlpha().raw().toBuffer(), palette = ['#203040', ...materials[0].palette.slice(1)];
+  for (let i = 0; i < raw.length; i += 3) assert(palette.includes('#' + raw.subarray(i, i + 3).toString('hex')));
+  pass('All live parameters render a real 128px output using the edited palette');
+  await page.getByRole('button', { name: 'Exportar textura', exact: true }).click();
+  await page.getByRole('radio', { name: /Pacote completo/ }).check();
+  const archive = unzipSync(await download('browser-package', page.getByRole('button', { name: 'Baixar ZIP' }), '.zip'));
+  assert.equal(Object.keys(archive).length, 6);
+  assert.equal(JSON.parse(new TextDecoder().decode(archive['recipe.json'])).relief, 65);
+  assert.equal((await sharp(archive['mosaic-3x3.png']).metadata()).width, 384);
+  assert.equal((await sharp(archive['preview-4x.png']).metadata()).width, 512);
+  assert(new TextDecoder().decode(archive['palette.gpl']).includes(' 32  48  64'));
+  pass('Complete download contains matching PNGs, GPL, recipe, and source');
+  await page.reload(); await page.waitForLoadState('networkidle');
+  assert.equal(await page.getByLabel('Resolução de saída').inputValue(), '128');
+  await page.getByRole('button', { name: 'Restaurar parâmetros', exact: true }).click();
+  assert.equal(await page.getByLabel('Resolução de saída').inputValue(), '256');
+  pass('Settings persist and reset restores the tested preset');
+  await page.getByRole('button', { name: 'Ver biblioteca', exact: true }).click();
+  await page.getByLabel('Buscar material').fill('azulejo'); assert.equal(await page.locator('.large-card').count(), 1);
+  await page.getByRole('button', { name: 'Originais', exact: true }).click();
+  assert.equal(await page.locator('.large-card img').getAttribute('src'), materials[3].original);
+  await page.getByLabel('Buscar material').fill('no-matching-texture'); assert(await page.getByText('Nenhum material encontrado').isVisible());
+  await page.getByRole('button', { name: 'Limpar filtros' }).click();
+  await page.getByLabel('Filtrar categoria').selectOption('Metal'); assert.equal(await page.locator('.large-card').count(), 1);
+  await page.getByText('Fontes e licenças', { exact: true }).click(); assert.equal(await page.locator('.sources-list a').count(), 6);
+  pass('Library search, category filters, original images, and all source credits');
+  await page.getByRole('link', { name: 'Pipeline', exact: true }).click();
+  await page.getByLabel('Material do pipeline').selectOption('3');
+  await page.getByRole('button', { name: /04Relevo seletivo|04 Relevo seletivo/ }).click();
+  assert(await page.locator('#step-3').isVisible());
+  await page.getByRole('button', { name: 'Ver relatório de testes' }).click(); assert.equal(await page.locator('.report-table>div').count(), 6);
+  await page.keyboard.press('Escape');
+  const scriptZip = unzipSync(await download('pipeline-download', page.getByRole('link', { name: 'Baixar o script' }), '.zip'));
+  assert(scriptZip['engine.mjs'] && scriptZip['cli.mjs']); pass('Annotated pipeline, material anatomy, test report, and runnable script');
+  await page.getByRole('link', { name: 'Laboratório', exact: true }).click();
+  await page.getByRole('button', { name: 'Importar textura', exact: true }).click();
+  await page.getByLabel('Arquivo da textura').setInputFiles({ name: 'invalido.txt', mimeType: 'text/plain', buffer: Buffer.from('not an image') });
+  assert(await page.getByRole('alert').isVisible());
+  await page.getByLabel('Arquivo da textura').setInputFiles('public/materials/wood/original.jpg');
+  await page.getByLabel('Nome do material').fill('Madeira de teste');
+  await page.getByLabel('Perfil de material').selectOption('wood');
+  await page.getByLabel('Aproximar bordas para repetição').check();
+  await page.getByRole('button', { name: 'Abrir no laboratório' }).click();
+  await page.waitForFunction(() => JSON.parse(localStorage.getItem('texellab.2.materials') || '[]')[0]?.result?.startsWith('data:image/png'), undefined, { timeout: 20000 });
+  assert.equal(await page.locator('.material-card').count(), 7);
+  assert.equal(await page.locator('.file-name strong').textContent(), 'Madeira de teste');
+  await page.getByRole('button', { name: 'Exportar textura', exact: true }).click();
+  const uploaded = await download('uploaded-result', page.getByRole('button', { name: 'Baixar PNG' }), '.png');
+  const pixels = await sharp(uploaded).removeAlpha().raw().toBuffer();
+  for (let i = 0; i < 256; i++) for (let c = 0; c < 3; c++) {
+    assert.equal(pixels[(i * 256) * 3 + c], pixels[(i * 256 + 255) * 3 + c]);
+    assert.equal(pixels[i * 3 + c], pixels[(255 * 256 + i) * 3 + c]);
+  }
+  pass('Upload validation, real photo processing, persistent material, and optional matched borders');
+  await page.evaluate(() => localStorage.clear()); await page.reload();
+  for (const [width, height] of [[1440, 900], [1024, 768], [768, 1024], [390, 844], [320, 740]]) {
+    await page.setViewportSize({ width, height }); await page.waitForTimeout(70);
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `Overflow at ${width}`);
+  }
+  pass('No horizontal overflow at five desktop, tablet, and mobile widths');
+  assert.deepEqual(errors, []); pass('No browser runtime or console errors');
+  await fs.writeFile('artifacts/ui-tests.json', JSON.stringify({ passed: results.length, tests: results, errors }, null, 2));
+} finally { await browser.close(); }

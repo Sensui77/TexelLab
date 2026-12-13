@@ -1,0 +1,20 @@
+{
+  "id": "plaster",
+  "name": "Reboco antigo",
+  "category": "Revestimento",
+  "profile": "plaster",
+  "size": 256,
+  "simplify": 84,
+  "dither": 12,
+  "relief": 27,
+  "palette": [
+    "#484238",
+    "#645647",
+    "#817357",
+    "#9e906a",
+    "#b4a781",
+    "#c7bf99",
+    "#dad0af",
+    "#e9e0c6"
+  ]
+}

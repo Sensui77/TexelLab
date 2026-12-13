@@ -1,0 +1,20 @@
+{
+  "id": "tile",
+  "name": "Azulejo floral",
+  "category": "Cerâmica",
+  "profile": "tile",
+  "size": 256,
+  "simplify": 62,
+  "dither": 10,
+  "relief": 24,
+  "palette": [
+    "#172c4c",
+    "#294675",
+    "#426b9c",
+    "#7497b4",
+    "#9cbac6",
+    "#bdcbbf",
+    "#d8d4b6",
+    "#ece6cd"
+  ]
+}
