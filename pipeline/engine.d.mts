@@ -1,15 +1,20 @@
+export type GrainAxis = 'auto' | 'x' | 'y' | 'local'
+
 export interface EngineRecipe {
   size: number
   profile: string
   palette: string[]
+  splitAt?: number
   name?: string
   simplify?: number
   relief?: number
   dither?: number
+  brush?: number
+  ao?: number
   delight?: number | boolean
   calm?: number
   grain?: number
-  grainAxis?: string
+  grainAxis?: GrainAxis
   grout?: number
   zoom?: number
   cropX?: number
@@ -21,10 +26,14 @@ export interface CropOptions { zoom?: number; cropX?: number; cropY?: number }
 
 export const ENGINE_VERSION: string
 
-export function normalizeRecipe<T extends object>(recipe: T): T & {
+interface NormalizedFields {
   simplify: number; relief: number; dither: number; delight: number; calm: number; grain: number; grout: number
-  grainAxis: 'auto' | 'x' | 'y'; zoom: 1 | 2 | 4; cropX: number; cropY: number; seamless: boolean
+  brush: number; ao: number; splitAt: number; grainAxis: GrainAxis; zoom: 1 | 2 | 4; cropX: number; cropY: number; seamless: boolean
 }
+
+export function normalizeRecipe<T extends object>(recipe: T): Omit<T, keyof NormalizedFields> & NormalizedFields
+export function isPalette(colors: unknown): colors is string[]
+export function resizePalette(recipe: Pick<EngineRecipe, 'palette' | 'profile' | 'splitAt'>, count: number): { palette: string[]; splitAt: number }
 
 export function cropRect(width: number, height: number, recipe?: CropOptions): { left: number; top: number; side: number }
 

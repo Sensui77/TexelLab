@@ -33,7 +33,7 @@ export async function makePreview(url: string, n: number, tile: boolean) {
 
 export async function exportMaterial(kind: string, material: Material, recipe: Recipe, url: string) {
   const name = material.name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-')
-  if (kind === 'gpl') return saveBlob(new Blob([paletteText(recipe.palette, name)], { type: 'text/plain' }), name + '.gpl')
+  if (kind === 'gpl') return saveBlob(new Blob([paletteText(recipe.palette, material.name)], { type: 'text/plain' }), name + '.gpl')
   if (kind === 'mosaic') return saveBlob(await makePreview(url, recipe.size, true), name + '-3x3.png')
   const response = await fetch(url)
   if (!response.ok) throw Error('Falha ao ler o resultado.')

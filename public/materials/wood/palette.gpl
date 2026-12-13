@@ -1,12 +1,16 @@
 GIMP Palette
 Name: Madeira rústica
-Columns: 8
-# TexelLab 2.1
- 53  43  37	Cor 1
- 84  64  47	Cor 2
-117  84  56	Cor 3
-144 106  66	Cor 4
-170 132  84	Cor 5
-191 158 104	Cor 6
-208 181 131	Cor 7
-226 205 163	Cor 8
+Columns: 12
+# TexelLab 2.2
+ 39  30  37	Cor 1
+ 57  41  42	Cor 2
+ 80  51  42	Cor 3
+105  66  47	Cor 4
+133  85  51	Cor 5
+153 102  56	Cor 6
+171 121  63	Cor 7
+187 141  76	Cor 8
+205 159  94	Cor 9
+217 180 118	Cor 10
+225 198 143	Cor 11
+243 218 171	Cor 12

@@ -1,4 +1,4 @@
-# TexelLab 2.1
+# TexelLab 2.2
 
 Pipeline reprodutível de ilustração de materiais. Requer Node.js 20.19+ e Sharp.
 
@@ -7,7 +7,8 @@ Pipeline reprodutível de ilustração de materiais. Requer Node.js 20.19+ e Sha
 Descompacte o ZIP e execute `npm install sharp`. Use `node cli.mjs --help` para ver todas as opções.
 
 ```sh
-node cli.mjs --input tijolo.jpg --height altura.jpg --preset brick --size 256 --simplify 72 --relief 48 --dither 18 --out resultado
+node cli.mjs --input tijolo.jpg --height altura.jpg --preset brick --size 256 --grain 38 --grain-axis local --dither 68 --brush 88 --ao 52 --seamless --out resultado
+node cli.mjs --input pedra.jpg --preset stone --colors 16 --dither 70 --brush 100 --ao 60 --out pedra
 node cli.mjs --input azulejo.jpg --preset tile --zoom 4 --size 128 --calm 50 --grout 70 --out azulejo
 node cli.mjs --input reboco.jpg --preset plaster --calm 60 --delight 40 --out parede
 node cli.mjs --input tabuas.jpg --preset wood --grain 85 --grain-axis y --seamless --out madeira
@@ -25,28 +26,32 @@ O mapa de altura é opcional e deve estar alinhado ao albedo. Sem ele, o relevo 
 | `delight` | `--delight [n]` | 0..100 | Uniformização macro do brilho. Sem valor, 55 (o `true` da 2.0). |
 | `calm` | `--calm` | 0..100 | Zona morta: limiar de 0 a 0,10 em OKLab abaixo do qual a superfície é achatada. |
 | `simplify` | `--simplify` | 0..100 | Raio do Kuwahara. |
-| `grain`, `grainAxis` | `--grain`, `--grain-axis` | 0..100, auto/x/y | Janela até 5× mais longa na fibra e até 5× mais curta no eixo oposto. |
+| `grain`, `grainAxis` | `--grain`, `--grain-axis` | 0..100, auto/x/y/local | Janela até 5× mais longa na fibra. Local acompanha a tangente de cada borda. |
 | `relief` | `--relief` | 0..100 | Luz nas quinas do mapa de altura. |
+| `ao` | `--ao` | 0..100 | Sombra macia nas concavidades, independente de relevo e rejunte. |
 | `grout` | `--grout` | 0..100 | Linha de rejunte e encaixe de borda. |
-| `dither` | `--dither` | 0..100 | Largura da trama Bayer entre tons vizinhos. |
-| `seamless` | `--seamless` | sim/não | Aproxima as bordas opostas. |
+| `dither` | `--dither` | 0..100 | Largura da transição tramada entre tons vizinhos. Em zero, desliga também o carvão. |
+| `brush` | `--brush` | 0..100 | Mistura do limiar Bayer (0) com a máscara de cerdas secas (100). |
+| `palette` | `--colors` ou `--palette` | 8..16 | Redimensiona a rampa ou recebe as cores `#rrggbb` em ordem, separadas por vírgula e entre aspas. |
+| `splitAt` | automático | 0 ou índice | Início da segunda sub-rampa, contando do zero. Ao editar pedra ou metal, o Inspector e o CLI gravam o índice para aproveitar também a última cor de uma paleta ímpar. Ausente ou zero mantém as duas metades truncadas da 2.1. |
+| `seamless` | `--seamless` / `--no-seamless` | sim/não | Aproxima e iguala as bordas opostas. Ativo nos estudos 2.2. |
 
-Todos os estágios da 2.1 são ignorados em zero: uma receita 2.0 gera exatamente os pixels da 2.0.
+Para reproduzir uma receita, use `--recipe` e os arquivos de origem correspondentes. Os parâmetros explícitos da linha de comando têm prioridade. Na receita, `brush` e `ao` ausentes ou em zero não executam os novos passes. `grainAxis: "local"` só atua se `grain` for positivo. Auto, X e Y mantêm o filtro da 2.1. Os presets atuais têm outra direção de arte; não são substitutos para um JSON antigo.
 
 ## Etapas
 
 1. **Preparação.** Recorte quadrado (1×, 2× ou 4×), amostragem em 2× e tratamento periódico das vizinhanças. Em padrões densos, como um azulejo 8 × 8 ou uma parede com muitas fiadas, reduzir só um bloco de 2 × 2 peças para 64 ou 128 px dá a leitura graúda de pixel art. O Delight divide a luminosidade por sua versão de baixa frequência com ganho limitado: até 55 só o expoente cresce, acima disso o raio cai de 1/12 para 1/24 do lado e alcança um tijolo ou uma mancha isolada.
 2. **Zona morta.** Uma grade bilateral periódica (x, y, luminosidade) estima a cor dominante de cada região sem misturar um descascado com a parede ao redor. A distância entre o pixel suavizado e essa cor, em OKLab e na altura, decide: abaixo do limiar o pixel colapsa nela, acima do dobro mantém seu valor. A faixa de tons passa a ser calibrada antes do achatamento, para a cor dominante manter seu lugar na rampa, e o eixo de tons é ajustado para que cada moda populosa caia no centro de um tom. Dentro de uma área calma o relevo é atenuado.
-3. **Formas.** Um filtro de Kuwahara compara quatro regiões em OKLab. A variância é ponderada pela distância à cor central para não substituir uma forma fina pelo fundo ao redor. Com `grain`, as regiões são retângulos alongados no eixo em que a luminosidade menos varia. No azulejo, uma janela menor e maior fidelidade ao centro preservam o desenho impresso.
-4. **Cor.** Os percentis 2,5 e 97,5 calibram a faixa útil, sem impor uma quantidade igual de pixels por tom. Musgo e pedra, ou metal e ferrugem, podem usar duas sub-rampas. Os outros materiais usam rampas com sombras, meios-tons e luzes escolhidos para sua superfície.
-5. **Volume.** A derivada direcional da altura só atua em bordas com inclinação suficiente. Uma comparação multiescala escurece concavidades. Não se aplica bevel a cada mudança de cor.
+3. **Formas.** O Kuwahara compara quatro regiões em OKLab. A variância é ponderada pela distância à cor central para não substituir uma forma fina pelo fundo ao redor. Auto detecta um eixo global, X e Y o fixam. Em Local, o autovetor de menor variação do tensor de estrutura dos três canais orienta cada janela. As quatro regiões giram com a tangente e alongam-se mais onde a direção é coerente. No azulejo, uma janela menor e maior fidelidade ao centro preservam o desenho impresso.
+4. **Cor.** Os percentis 2,5 e 97,5 calibram a faixa útil, sem impor uma quantidade igual de pixels por tom. O editor aceita de 8 a 16 cores. Pedra/musgo e metal/ferrugem usam duas sub-rampas, com a cor extra na segunda se a quantidade for ímpar. Ao aumentar a rampa, o editor insere um tom no maior intervalo; ao reduzi-la, retira um tom interno. Os extremos de cada material são preservados. A GPL sempre inclui todas as cores, usadas ou não.
+5. **Volume.** O relevo original continua usando a derivada direcional da altura e a comparação multiescala. A oclusão compara a altura suavizada com uma vizinhança maior de raio próximo de 1/28 do lado. Só a diferença positiva nas cavidades escurece a rampa. A sombra é suavizada e aplicada depois da detecção do rejunte, sem mexer na tinta de um pixel. Sem mapa, usa-se a luminosidade com ganho menor.
 6. **Rejunte.** Sobre o campo de tons, antes de quantizar. Primeiro a linha: a média ao longo de cada direção encontra vales de até dois pixels de largura, o primeiro pixel do vale vira um tom inteiro mais escuro e os vizinhos voltam para a face a que pertencem. Histerese mantém a linha contínua; marcas curtas, como a ponta de um triângulo, são descartadas. Depois o encaixe: um pixel no meio de uma rampa íngreme vai para o lado mais próximo, e o empate vai para o rejunte.
-7. **Limpeza e dithering.** Remover ilhas isoladas antes da trama preserva o padrão Bayer 4x4. A trama só mistura os dois tons contíguos perto de uma fronteira de quantização. Não há ruído aleatório adicionado, e a linha de rejunte fica fora da limpeza e da trama.
+7. **Limpeza e carvão.** Após a remoção de ilhas isoladas, a trama escolhe apenas entre os dois índices contíguos de uma transição. O carvão mistura o limiar Bayer 4×4 com ruído periódico de sementes fixas. Duas escalas de ruído são integradas de forma simétrica ao longo da tangente local, formando fios e feixes. Um grão mais fino interrompe as marcas secas. O carvão segue as bordas mesmo com Veios em zero. Não se interpola RGB no resultado e o traço de rejunte fica fora da trama.
 8. **Entrega.** PNG limitado à paleta, ampliação nearest 4x, mosaico 3x3, paleta GPL e receita JSON.
 
 ## Emendas
 
-Os seis materiais de origem são texturas repetíveis. Filtros periódicos não tornam uma fotografia originalmente descontínua automaticamente contínua. Um recorte 2× ou 4× só repete sozinho quando contém um número inteiro de peças do padrão: o azulejo 8 × 8 repete em qualquer posição, uma parede de tijolos em amarração precisa de um número par de fiadas. `--seamless` aproxima as bordas em uma faixa de 6% e iguala seus pixels extremos. Isso pode criar duplicações ou desalinhar desenhos: sempre inspecione o mosaico. O teste de mosaico garante que as nove cópias são idênticas, não que toda emenda é imperceptível.
+Os filtros, o campo de tangentes e as duas grades de ruído dão a volta nas bordas do tile. `--seamless` aproxima as bordas em uma faixa de 6% e iguala os pixels extremos após a quantização. O teste confere as bordas opostas e cada pixel das nove cópias nos seis estudos. Em fotos e recortes, igualar os pixels não garante o alinhamento do desenho. Escolha um número inteiro de peças do padrão e inspecione o mosaico. Para preservar uma entrada que já se repete, experimente `--no-seamless`.
 
 ## Retoque e Godot
 
@@ -60,6 +65,6 @@ No Godot, use filtro Nearest, mipmaps desativados para a escala pixel-perfect pr
 
 ## Verificação
 
-Os seis resultados incluídos na coleção foram processados pelo motor e reabertos para conferir dimensões e cores exatas. Uma segunda execução conferiu determinismo. Cada pixel do mosaico foi comparado com o tile original. As seis receitas 2.0 foram reprocessadas e comparadas com os pixels da versão anterior. O relatório JSON contém os hashes SHA-256 dos PNGs da coleção. A qualidade estética e as emendas ainda exigem avaliação visual.
+Os seis resultados incluídos na coleção foram reabertos para conferir dimensões e cores exatas. Uma segunda execução conferiu determinismo. As 12 receitas de referência 2.0 e 2.1 são reprocessadas com controles ausentes e zerados. Os testes comparam hashes SHA-256 das entradas, dos pixels RGBA e dos PNGs. Use as versões de Node e Sharp do projeto ao verificar os arquivos. A qualidade estética ainda exige avaliação visual.
 
 Fontes CC0: Poly Haven (cinco materiais) e TextureCan (azulejo Tiles 0097). Autores, URLs de origem e checksums ficam no `source.json` de cada material. Não há geração por IA nem chamadas a serviços de terceiros ao editar as texturas.

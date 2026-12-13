@@ -1,12 +1,16 @@
 GIMP Palette
 Name: Metal oxidado
-Columns: 8
-# TexelLab 2.1
- 45  71  68	Cor 1
- 73 109 103	Cor 2
-112 153 140	Cor 3
-165 199 173	Cor 4
- 84  55  45	Cor 5
-133  80  59	Cor 6
-177 122  76	Cor 7
-213 166 112	Cor 8
+Columns: 12
+# TexelLab 2.2
+ 29  48  57	Cor 1
+ 47  76  81	Cor 2
+ 65 105 107	Cor 3
+ 97 136 135	Cor 4
+132 170 161	Cor 5
+180 207 176	Cor 6
+ 67  38  49	Cor 7
+102  55  53	Cor 8
+142  73  49	Cor 9
+182 100  56	Cor 10
+207 141  81	Cor 11
+237 194 126	Cor 12

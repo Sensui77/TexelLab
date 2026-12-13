@@ -1,4 +1,4 @@
-import EngineWorker from '../../pipeline/worker.mjs?worker&inline'
+import EngineWorker from '../../pipeline/worker.mjs?import&worker&inline'
 import { renderTexture } from '../../pipeline/browser.mjs'
 import { cropRect, ENGINE_VERSION } from '../../pipeline/engine.mjs'
 import type { Recipe } from '../types'

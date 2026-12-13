@@ -1,31 +1,50 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { execFile } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { promisify } from 'node:util';
 import assert from 'node:assert/strict';
 import sharp from 'sharp';
 import { zipSync } from 'fflate';
-import { renderFile, decodeFile } from '../pipeline/cli.mjs';
-import { stylize, ENGINE_VERSION } from '../pipeline/engine.mjs';
+import { renderFile, decodeFile, encodeTile } from '../pipeline/cli.mjs';
+import { stylize, normalizeRecipe, resizePalette, ENGINE_VERSION } from '../pipeline/engine.mjs';
+import { checkGpl, checkMosaic, checkPng } from './check-output.mjs';
 
 const hash = (kind, data) => createHash(kind).update(data).digest('hex');
 const presets = JSON.parse(await fs.readFile('pipeline/presets.json', 'utf8'));
-const baseline = JSON.parse(await fs.readFile('scripts/baseline-2.0.json', 'utf8'));
 const materials = [], tests = [], compatibility = [], bundle = {};
+const legacy = new Map();
 
-// Compatibility: a 2.0 recipe must still render the 2.0 pixels. The stages added later are neutral at zero.
-for (const old of baseline.recipes) {
-  const directory = `public/materials/${old.id}`;
-  const [rgb, height] = await Promise.all([decodeFile(`${directory}/original.jpg`, old), decodeFile(`${directory}/height.jpg`, old)]);
-  if (hash('sha256', Buffer.concat([rgb, height])) !== baseline.input[old.id]) {
-    compatibility.push({ material: old.name, recipe: '2.0', pixels: 'skipped: this Sharp build resamples the source differently' });
-    console.log('SKIP', old.name, '2.0 comparison (this Sharp build resamples the source differently)');
-    continue;
+// These are fixed references, never regenerated here. A different decoder must not produce a false pass.
+for (const version of ['2.0', '2.1']) {
+  const baseline = JSON.parse(await fs.readFile(`scripts/baseline-${version}.json`, 'utf8'));
+  assert.equal(baseline.recipes.length, 6);
+  for (const old of baseline.recipes) {
+    const directory = `public/materials/${old.id}`, label = `${old.name} ${version}`;
+    const [rgb, height] = await Promise.all([decodeFile(`${directory}/original.jpg`, old), decodeFile(`${directory}/height.jpg`, old)]);
+    assert.equal(hash('sha256', Buffer.concat([rgb, height])), baseline.input[old.id], `${label}: different input, check Sharp and the source files`);
+    const original = stylize(rgb, height, old);
+    const neutral = stylize(rgb, height, { ...old, brush: 0, ao: 0, splitAt: 0 });
+    assert.equal(hash('sha256', original.pixels), baseline.pixels[old.id], `${label}: missing controls`);
+    assert.equal(hash('sha256', neutral.pixels), baseline.pixels[old.id], `${label}: zero controls`);
+    const encoded = await encodeTile(neutral.pixels, old);
+    assert.equal(hash('sha256', encoded), baseline.png[old.id], `${label}: encoded PNG`);
+    // An exact saved preset must bypass WebP/Canvas resampling in the browser, too.
+    const key = JSON.stringify(old);
+    if (!legacy.has(key)) {
+      const web = `src/assets/materials/${old.id}`, file = `illustrated-${version}.png`;
+      await fs.mkdir(web, { recursive: true });
+      await fs.writeFile(`${web}/${file}`, encoded);
+      legacy.set(key, { recipe: old, file, colors: neutral.usedColors });
+    }
+    compatibility.push({ material: old.name, recipe: version, pixels: 'identical', png: 'identical' });
+    console.log('PASS', label, 'identical RGBA and PNG, missing and zero controls');
   }
-  assert.equal(hash('sha256', Buffer.from(stylize(rgb, height, old).pixels.buffer)), baseline.pixels[old.id],
-    `${old.name}: a 2.0 recipe no longer renders the 2.0 pixels`);
-  compatibility.push({ material: old.name, recipe: '2.0', pixels: 'identical' });
-  console.log('PASS', old.name, '2.0 recipe renders the 2.0 pixels');
+  await checkCli(version, baseline);
 }
+
+checkEffects();
 
 for (const preset of presets) {
   const directory = `public/materials/${preset.id}`;
@@ -34,24 +53,19 @@ for (const preset of presets) {
   assert.equal(hash('md5', original), source.md5);
   assert.equal(hash('md5', await fs.readFile(`${directory}/height.jpg`)), source.height_md5);
   const { result, rgb, height, encoded } = await renderFile(original, `${directory}/height.jpg`, preset, directory);
-  const meta = await sharp(encoded).metadata();
-  assert.equal(meta.width, preset.size); assert.equal(meta.height, preset.size);
-  const reopened = await sharp(encoded).removeAlpha().raw().toBuffer();
-  const actual = new Set();
-  for (let i = 0; i < reopened.length; i += 3) actual.add('#' + reopened.subarray(i, i + 3).toString('hex'));
-  assert(actual.size >= 4 && actual.size <= preset.palette.length);
-  for (const c of actual) assert(preset.palette.includes(c), `Unexpected color ${c}`);
+  const { pixels, colors } = await checkPng(encoded, preset);
+  assert(colors >= 4 && colors === result.usedColors);
+  assert(pixels.equals(Buffer.from(result.pixels)), 'Encoding changed a pixel');
   const again = stylize(rgb, height, preset);
   assert.deepEqual(again.pixels, result.pixels);
-  const mosaic = await sharp(`${directory}/mosaic.png`).removeAlpha().raw().toBuffer({ resolveWithObject: true });
-  assert.equal(mosaic.info.width, preset.size * 3);
-  for (let y = 0; y < preset.size * 3; y++) for (let x = 0; x < preset.size * 3; x++) {
-    const p = (y * preset.size * 3 + x) * 3, q = ((y % preset.size) * preset.size + x % preset.size) * 3;
-    assert(mosaic.data[p] === reopened[q] && mosaic.data[p + 1] === reopened[q + 1] && mosaic.data[p + 2] === reopened[q + 2]);
-  }
-  tests.push({ material: preset.name, dimensions: [meta.width, meta.height], zoom: preset.zoom || 1, colors: actual.size,
-    sourceChecksum: 'verified', palette: 'exact', deterministic: true, mosaic: '9 identical tiles', sha256: hash('sha256', encoded) });
-  materials.push({ ...preset, source, usedColors: actual.size });
+  assert.equal(preset.seamless, true);
+  await checkMosaic(`${directory}/mosaic.png`, pixels, preset);
+  checkGpl(await fs.readFile(`${directory}/palette.gpl`), preset.palette);
+  assert.deepEqual(JSON.parse(await fs.readFile(`${directory}/recipe.json`, 'utf8')), preset);
+  tests.push({ material: preset.name, dimensions: [preset.size, preset.size], zoom: preset.zoom || 1, colors,
+    sourceChecksum: 'verified', palette: 'exact', paletteLength: preset.palette.length, deterministic: true,
+    mosaic: '9 identical tiles', oppositeEdges: 'identical', sha256: hash('sha256', encoded) });
+  materials.push({ ...preset, source, usedColors: colors });
 
   // Web copies of the inputs. They are bundled into the page, so the built index.html works on its own.
   const web = `src/assets/materials/${preset.id}`;
@@ -62,13 +76,19 @@ for (const preset of presets) {
 
   for (const file of ['original.jpg', 'height.jpg', 'illustrated.png', 'preview.png', 'mosaic.png', 'palette.gpl', 'recipe.json', 'source.json'])
     bundle[`${preset.id}/${file}`] = await fs.readFile(path.join(directory, file));
-  console.log('PASS', preset.name, `${meta.width}x${meta.height}`, `zoom ${preset.zoom || 1}x`, `${actual.size} exact colors`, 'deterministic, mosaic verified');
+  console.log('PASS', preset.name, `${preset.size}x${preset.size}`, `${colors}/${preset.palette.length} exact colors`, 'deterministic, mosaic and seams verified');
 }
+
+// Also keep direct public URLs in sync with the worker and the downloadable source ZIP.
+await fs.mkdir('public/pipeline', { recursive: true });
+for (const file of ['engine.mjs', 'cli.mjs', 'browser.mjs', 'worker.mjs', 'presets.json', 'README.md'])
+  await fs.copyFile(`pipeline/${file}`, `public/pipeline/${file}`);
 
 const report = JSON.stringify({ engine: `TexelLab ${ENGINE_VERSION}`, tests, compatibility }, null, 2);
 await fs.mkdir('src/data', { recursive: true });
 await fs.mkdir('public/downloads', { recursive: true });
 await fs.writeFile('src/data/materials.json', JSON.stringify(materials, null, 2));
+await fs.writeFile('src/data/legacy.json', JSON.stringify([...legacy.values()], null, 2));
 await fs.writeFile('src/data/test-report.json', report);
 await fs.writeFile('public/downloads/test-report.json', report);
 bundle['test-report.json'] = Buffer.from(report);
@@ -80,6 +100,126 @@ Baixe o script na aba Pipeline do laboratório. Para reproduzir o azulejo, desco
 
 \`node cli.mjs --input tile/original.jpg --height tile/height.jpg --recipe tile/recipe.json --out resultado\`
 
-A receita guarda todos os parâmetros, inclusive o recorte (zoom), a zona morta, os veios e o rejunte. O relatório documenta dimensões, paleta, determinismo, integridade do mosaico e a compatibilidade com as receitas 2.0; ele não mede semelhança artística com uma referência.
+A receita inclui recorte, zona morta, veios, oclusão, rejunte, carvão e a rampa editável. O relatório documenta dimensões, paleta, determinismo, bordas, mosaico e compatibilidade com as receitas 2.0 e 2.1; ele não mede semelhança artística.
 `);
 await fs.writeFile('public/downloads/texellab-collection.zip', zipSync(bundle, { level: 6 }));
+
+async function checkCli(version, baseline) {
+  const dir = await fs.mkdtemp(path.join(tmpdir(), 'texellab-'));
+  const old = baseline.recipes.find(r => r.id === (version === '2.0' ? 'brick' : 'wood'));
+  const root = `public/materials/${old.id}`, recipeFile = path.join(dir, 'recipe.json');
+  const run = (...args) => promisify(execFile)(process.execPath, ['pipeline/cli.mjs', '--input', `${root}/original.jpg`,
+    '--height', `${root}/height.jpg`, '--out', dir, ...args]);
+  const png = () => fs.readFile(path.join(dir, 'illustrated.png'));
+  try {
+    await fs.writeFile(recipeFile, JSON.stringify(old));
+    await run('--recipe', recipeFile);
+    assert.equal(hash('sha256', await png()), baseline.png[old.id], `CLI inherited preset fields for ${version}`);
+    if (version === '2.0') {
+      for (const [flag, value] of [['--brush', '101'], ['--ao', '-1'], ['--ao', 'NaN'], ['--grain-axis', 'z'], ['--colors', '17'], ['--palette', '#bad']])
+        await assert.rejects(run(flag, value), /Invalid/);
+      await run('--size', '64', '--brush', '90', '--ao', '64', '--grain', '60', '--grain-axis', 'local',
+        '--palette', old.palette.join(','), '--colors', '15', '--seamless');
+      const saved = JSON.parse(await fs.readFile(recipeFile, 'utf8'));
+      assert.deepEqual([saved.size, saved.brush, saved.ao, saved.grain, saved.grainAxis, saved.palette.length], [64, 90, 64, 60, 'local', 15]);
+      const encoded = await png(), { pixels } = await checkPng(encoded, saved);
+      checkGpl(await fs.readFile(path.join(dir, 'palette.gpl')), saved.palette);
+      await checkMosaic(path.join(dir, 'mosaic.png'), pixels, saved);
+      await run('--recipe', recipeFile);
+      assert(encoded.equals(await png()), 'CLI recipe does not reproduce its PNG');
+    }
+    console.log('PASS CLI', version, 'replay and parameter validation');
+  } finally { await fs.rm(dir, { recursive: true, force: true }); }
+}
+
+function checkEffects() {
+  const n = 128, w = n * 2;
+  const scan = fn => {
+    const data = new Uint8ClampedArray(w * w * 4);
+    for (let y = 0; y < w; y++) for (let x = 0; x < w; x++) {
+      const c = fn(x / 2, y / 2);
+      data.set(typeof c === 'number' ? [c, c, c, 255] : c, (y * w + x) * 4);
+    }
+    return data;
+  };
+  const palette = Array.from({ length: 16 }, (_, i) => '#' + i.toString(16).repeat(6));
+  const run = (color, height, opts) => stylize(color, height, { size: n, profile: 'plaster', palette, relief: 0, simplify: 0, dither: 0, ...opts }).indices;
+  const clamped = normalizeRecipe({ brush: 110, ao: -8, grainAxis: 'bad', delight: true });
+  assert.deepEqual([clamped.brush, clamped.ao, clamped.grainAxis, clamped.delight], [100, 0, 'auto', 55]);
+
+  // With zero height the brick profile gives a constant fractional tone. Only the
+  // dither threshold can change, even though the OKLab gradients turn by 90 degrees.
+  const field = scan((x, y) => 128 + 90 * Math.sin((y < n / 2 ? x : y) * Math.PI / 16));
+  const flat = scan(() => 0);
+  const mask = (brush, dither = 100) => run(field, flat, { brush, dither, profile: 'brick', palette: palette.slice(0, 8) });
+  const bayer = mask(0), mixed = mask(50), charcoal = mask(100);
+  assert.deepEqual(charcoal, mask(100));
+  assert.notDeepEqual(mixed, bayer); assert.notDeepEqual(mixed, charcoal);
+  assert(charcoal.every(index => index === 0 || index === 1));
+  assert.deepEqual(mask(100, 0), mask(0, 0));
+  assert.deepEqual(mask(100, 10), mask(0, 10), 'Brush affected tones outside the transition');
+  const flips = (indices, y0, step) => {
+    let count = 0;
+    for (let y = y0; y < y0 + 48; y++) for (let x = 0; x < n - 1; x++) {
+      const i = y * n + x;
+      if (indices[i] !== indices[i + step]) count++;
+    }
+    return count;
+  };
+  assert(flips(charcoal, 8, n) < 0.6 * flips(charcoal, 8, 1) && flips(charcoal, 72, 1) < 0.6 * flips(charcoal, 72, n), 'Bristles do not follow the local tangent');
+  // Near-isoluminant red/green stripes, with a competing lightness gradient across them.
+  const chroma = scan((x, y) => {
+    const gain = 0.84 + 0.12 * Math.sin(y * Math.PI / 16);
+    return Math.floor(x / 5) % 2 ? [255 * gain, 0, 0, 255] : [0, 166 * gain, 0, 255];
+  });
+  const fibers = run(chroma, flat, { profile: 'brick', palette: palette.slice(0, 8), brush: 100, dither: 100 });
+  assert(flips(fibers, 8, n) < 0.6 * flips(fibers, 8, 1), 'Chromatic edges were ignored');
+  let breaks = 0;
+  for (let x = 0; x < n; x++) if (fibers[x] !== fibers[(n - 1) * n + x]) breaks++;
+  assert(breaks < n * 0.3, 'The procedural brush stops at the tile boundary');
+  console.log('PASS directional charcoal, adjacent tones and zero-width bypass');
+
+  const face = scan((x, y) => 128 + 64 * Math.sin(y * Math.PI / 64));
+  const pit = (x, y) => Math.min(255, Math.hypot(x - 64, y - 64) * 25);
+  const center = 64 * n + 64, unlit = run(face, flat, {}), shaded = run(face, scan(pit), { ao: 100 });
+  assert.deepEqual(run(face, flat, { ao: 100 }), unlit, 'AO darkened a plane');
+  assert(shaded[center] < shaded[center + 8] && shaded[center + 8] < unlit[center + 8]);
+  assert.equal(shaded[center + 24], unlit[center + 24]);
+  const trough = scan((x, y) => 128 + 50 * Math.sin(y * Math.PI / 64) - (x > 60 && x < 68 ? 40 : 0));
+  assert(run(trough, null, { ao: 100 })[center] < run(trough, null, {})[center], 'No tonal AO');
+  const joint = scan(x => x < 25 ? 25 : x >= 64 && x < 65 ? 100 : 220);
+  const ink = run(joint, scan(x => x > 60 && x < 68 ? 55 : 255), { grout: 100, ao: 100, brush: 100, dither: 100 });
+  for (let x = 64; x < ink.length; x += n) assert(ink[x] === 0 && ink[x - 1] > 0 && ink[x + 1] > 0, 'Broken 1px grout');
+  console.log('PASS soft AO with height, sparse cavities, tonal fallback and independent 1px ink');
+
+  const stripes = (x, y) => 128 + 60 * Math.sin((x + y) * Math.PI / 8) + 20 * Math.sin((x - y) * 2 * Math.PI / 5);
+  const diagonal = scan(stripes), settings = { grain: 90, simplify: 85, grainAxis: 'local' };
+  const variation = indices => {
+    let sum = 0;
+    for (let i = 0; i < indices.length - n; i++) sum += Math.abs(indices[i] - indices[i + n - 1]);
+    return sum;
+  };
+  const local = variation(run(diagonal, null, settings));
+  for (const grainAxis of ['x', 'y', 'auto']) assert(local < 0.5 * variation(run(diagonal, null, { ...settings, grainAxis })));
+  assert.deepEqual(run(diagonal, null, { grainAxis: 'local', grain: 0 }), run(diagonal, null, {}));
+  const shift = fn => scan((x, y) => fn((x + 9) % n, (y + 17) % n));
+  const wrapped = { ...settings, grain: 65, simplify: 80, ao: 83 };
+  const a = run(diagonal, scan(pit), wrapped), b = run(shift(stripes), shift(pit), wrapped);
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++)
+    assert.equal(b[y * n + x], a[((y + 17) % n) * n + (x + 9) % n], 'Local sampling did not wrap');
+  console.log('PASS diagonal smoothing and periodic translation of local Kuwahara and AO');
+
+  const material = presets.find(r => r.id === 'metal'), metal = material.palette;
+  const rust = scan(x => x < n / 2 ? 50 : [230, 80, 10, 255]);
+  for (let count = 8; count <= 16; count++) {
+    const { palette: colors, splitAt: mid } = resizePalette(material, count);
+    assert.equal(mid, Math.floor(count / 2));
+    assert.deepEqual([colors.length, colors[0], colors[mid - 1], colors[mid], colors.at(-1)],
+      [count, metal[0], metal[metal.length / 2 - 1], metal[metal.length / 2], metal.at(-1)]);
+    const indices = run(rust, null, { profile: 'metal', palette: colors, splitAt: mid, grout: 30, brush: 100, dither: 100 });
+    assert.equal(indices[center + 32], count - 1, 'Unused last tone of the secondary ramp');
+    const original = run(rust, null, { profile: 'metal', palette: colors, brush: 0, ao: 0 });
+    assert.equal(original[center + 32], 2 * mid - 1, 'Changed implicit legacy split');
+  }
+  console.log('PASS all 8..16 ramp sizes, including odd split ramps');
+}

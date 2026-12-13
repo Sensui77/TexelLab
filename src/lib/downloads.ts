@@ -1,14 +1,13 @@
 import { strToU8, zipSync, type Zippable } from 'fflate'
-import engine from '../../pipeline/engine.mjs?raw'
-import browser from '../../pipeline/browser.mjs?raw'
-import worker from '../../pipeline/worker.mjs?raw'
-import cli from '../../pipeline/cli.mjs?raw'
 import guide from '../../pipeline/README.md?raw'
 import presets from '../../pipeline/presets.json?raw'
 import report from '../data/test-report.json'
 import type { Material } from '../types'
 import { getRecipe } from '../types'
 import { makePreview, paletteText, saveBlob } from './files'
+
+// Explicit import keeps Vite's dev server from serving public/pipeline/*.mjs as executable JS.
+const scripts = import.meta.glob<string>('../../pipeline/*.mjs', { query: '?import&raw', import: 'default', eager: true })
 
 const text = (value: unknown) => strToU8(typeof value === 'string' ? value : JSON.stringify(value, null, 2))
 const bytes = async (source: string | Blob) =>
@@ -18,10 +17,9 @@ const zip = (files: Zippable, name: string) =>
 
 // Packed from the very sources that run in this page, so the script can never be out of date.
 export function downloadPipeline() {
-  zip({
-    'engine.mjs': text(engine), 'cli.mjs': text(cli), 'browser.mjs': text(browser), 'worker.mjs': text(worker),
-    'presets.json': text(presets), 'README.md': text(guide),
-  }, 'texellab-pipeline.zip')
+  const files: Zippable = { 'presets.json': text(presets), 'README.md': text(guide) }
+  for (const [path, source] of Object.entries(scripts)) files[path.split('/').pop()!] = text(source)
+  zip(files, 'texellab-pipeline.zip')
 }
 
 export function downloadReport() {
@@ -31,12 +29,14 @@ export function downloadReport() {
 // A full deployment serves the collection with the untouched 1K sources.
 // A standalone index.html builds it from the copies that travel inside the page.
 export async function downloadCollection(materials: Material[]) {
-  try {
-    const response = await fetch('./downloads/texellab-collection.zip')
-    const archive = response.ok ? new Uint8Array(await response.arrayBuffer()) : null
-    if (archive && archive.length > 100000 && archive[0] === 0x50 && archive[1] === 0x4b)
-      return saveBlob(new Blob([archive.buffer], { type: 'application/zip' }), 'texellab-collection.zip')
-  } catch { /* Not served here. */ }
+  if (location.protocol !== 'file:') {
+    try {
+      const response = await fetch('./downloads/texellab-collection.zip')
+      const archive = response.ok ? new Uint8Array(await response.arrayBuffer()) : null
+      if (archive && archive.length > 100000 && archive[0] === 0x50 && archive[1] === 0x4b)
+        return saveBlob(new Blob([archive.buffer], { type: 'application/zip' }), 'texellab-collection.zip')
+    } catch { /* Not served here. */ }
+  }
   const files: Zippable = {
     'test-report.json': text(report),
     'README.md': text(`# Coleção TexelLab
@@ -47,7 +47,7 @@ Baixe o script na aba Pipeline do laboratório. Para reproduzir o azulejo, desco
 
 \`node cli.mjs --input tile/original.webp --height tile/height.webp --recipe tile/recipe.json --out resultado\`
 
-A receita guarda todos os parâmetros, inclusive o recorte (zoom), a zona morta, os veios e o rejunte. Os hashes do relatório referem-se aos arquivos de origem; a partir das cópias WebP o resultado pode diferir em alguns pixels.
+A receita inclui recorte, zona morta, veios, oclusão, rejunte, carvão e todas as cores da rampa. Os hashes do relatório referem-se aos arquivos de origem; a partir das cópias WebP o resultado pode diferir em alguns pixels.
 `),
   }
   for (const m of materials) {

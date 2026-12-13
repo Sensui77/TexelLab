@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowUpRight, Check, CheckCheck, ChevronRight, Cpu, ExternalLink, Layers3, Upload, X } from 'lucide-react'
-import { presets } from './data/materials'
+import { legacyRenders, presets, recipeKey } from './data/materials'
 import type { Material, Page, Recipe, View } from './types'
 import { getRecipe, mergeRecipe } from './types'
 import { cropOriginal, ENGINE_VERSION, render } from './lib/engine'
@@ -31,13 +31,14 @@ export default function App() {
   const material = materials.find(m => m.id === activeId) || presets[0]
   const index = materials.indexOf(material)
   const recipe = useMemo(() => mergeRecipe(material, recipes[material.id]), [recipes, material])
-  const defaultResult = Boolean(material.result) && JSON.stringify(recipe) === JSON.stringify(getRecipe(material))
-  const renderKey = material.id + JSON.stringify(recipe)
+  const renderKey = recipeKey(material.id, recipe)
+  const legacy = legacyRenders.get(renderKey)
+  const defaultResult = Boolean(legacy) || (Boolean(material.result) && renderKey === recipeKey(material.id, getRecipe(material)))
   const current = !defaultResult && rendered.key === renderKey
   const busy = !defaultResult && !current
   // While a new render is on its way, the last one of this material stays on screen.
-  const result = defaultResult ? material.result : rendered.id === material.id && rendered.url ? rendered.url : material.result || material.original
-  const colors = current ? rendered.colors : material.usedColors
+  const result = defaultResult ? legacy?.url ?? material.result : rendered.id === material.id && rendered.url ? rendered.url : material.result || material.original
+  const colors = current ? rendered.colors : legacy?.colors ?? material.usedColors
   const error = current ? rendered.error : ''
   // With a crop, the comparison shows the same block of the source that became the tile.
   const original = recipe.zoom > 1 && cropped.id === material.id && cropped.url ? cropped.url : material.original
@@ -116,7 +117,7 @@ export default function App() {
     <main className="main-container">
       {page === 'lab' && <div className="page-content">
         <div className="page-intro"><div><div className="eyebrow"><span className="eyebrow-dashes">//</span>ESTÚDIO DE MATERIAIS</div><h1>Laboratório de texturas<span className="title-period">.</span></h1>
-          <p>Transforme superfícies reais em texturas com acabamento ilustrado.</p></div>
+          <p>Transforme fotografias em texturas ilustradas com pinceladas de carvão.</p></div>
           <button className="button button-secondary import-button" onClick={() => setDialog('import')}><Upload size={15} />Importar textura</button></div>
         <div className="workbench"><Preview {...previewProps} onExpand={() => setDialog('expand')} /><Inspector material={material} recipe={recipe} onChange={updateRecipe} busy={busy || Boolean(error)} onReset={reset} onExport={() => setDialog('export')} /></div>
         {error && <div className="error-message" role="alert">{error} <button onClick={reset}>Restaurar parâmetros</button></div>}

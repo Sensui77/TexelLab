@@ -1,19 +1,23 @@
 {
-  "passed": 14,
+  "passed": 18,
   "tests": [
     "Six real materials switch original, verified output, and every preset parameter",
     "Comparison divider works with pointer and keyboard",
     "Mosaic, isolated result, expanded view, and Escape",
-    "All live parameters render a real 128px output using the edited palette",
-    "Complete download contains matching PNGs, GPL, source, and a recipe with crop, delight, dead zone, grain, and joints",
+    "Local axis, charcoal and ambient occlusion independently update the live pixels",
+    "Edited 16-color ramp exported as exact PNG and standalone GPL",
+    "Complete ZIP matches the PNG, GPL, all settings and each pixel of the seamless 3x3 mosaic",
     "Settings persist and reset restores the tested preset",
+    "Odd two-material ramps keep both groups and the last editable swatch",
     "Crop picker, cropped comparison, and the 2x2 tile preset exported bit for bit",
     "Library search, category filters, original images, source credits, and the collection download",
     "Annotated pipeline, material anatomy, test report, and a runnable script identical to the repository",
     "Upload validation, real photo processing, persistent material, and optional matched borders",
-    "Materials and recipes stored by version 2.0 still open: neutral new stages, tuned presets keep the user changes",
-    "No horizontal overflow at five desktop, tablet, and mobile widths",
+    "2.0 and 2.1 materials retain palette, legacy parameters and neutral new stages",
+    "All 12 exact legacy recipes reopen with the original PNG bytes, without browser resampling",
+    "No horizontal overflow with 16 editable colors at five desktop, tablet, and mobile widths",
     "Standalone index.html opened from disk shows every image and renders locally",
+    "Development server loads the CLI as text and reprocesses through a Web Worker",
     "No browser runtime or console errors"
   ],
   "errors": []

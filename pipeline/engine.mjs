@@ -1,7 +1,5 @@
-// TexelLab Engine 2.1 — one core for the Node.js CLI (cli.mjs) and the browser (browser.mjs, worker.mjs).
-// Every stage added in 2.1 (delight amount, calm, grain, grout) is skipped at zero,
-// so a 2.0 recipe still renders exactly the same pixels.
-export const ENGINE_VERSION = '2.1';
+// Shared by the CLI and the browser worker. New passes are opt-in, including the local axis.
+export const ENGINE_VERSION = '2.2';
 
 const clamp = (x, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, x));
 const smoothstep = (a, b, x) => { const t = clamp((x - a) / (b - a)); return t * t * (3 - 2 * t); };
@@ -12,19 +10,62 @@ const linear = Float64Array.from({ length: 256 }, (_, i) => {
 const bayer = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
 const percent = v => { const x = Number(v); return Number.isFinite(x) ? clamp(x, 0, 100) : 0; };
 const fraction = v => { const x = v == null ? NaN : Number(v); return Number.isFinite(x) ? clamp(x) : 0.5; };
+const splitRamp = profile => profile === 'metal' || profile === 'stone';
 
 // Fills every optional field. `delight: true` from 2.0 recipes equals 55.
 export function normalizeRecipe(recipe) {
+  const cut = recipe.splitAt, rest = recipe.palette?.length - cut;
   return {
     ...recipe,
     simplify: recipe.simplify ?? 72, relief: recipe.relief ?? 48, dither: recipe.dither ?? 18,
     delight: recipe.delight === true ? 55 : percent(recipe.delight),
     calm: percent(recipe.calm), grain: percent(recipe.grain), grout: percent(recipe.grout),
-    grainAxis: recipe.grainAxis === 'x' || recipe.grainAxis === 'y' ? recipe.grainAxis : 'auto',
+    brush: percent(recipe.brush), ao: percent(recipe.ao),
+    splitAt: splitRamp(recipe.profile) && Number.isInteger(cut) && cut >= 2 && cut <= 8 && rest >= 2 && rest <= 8 ? cut : 0,
+    grainAxis: ['x', 'y', 'local'].includes(recipe.grainAxis) ? recipe.grainAxis : 'auto',
     zoom: [2, 4].includes(Number(recipe.zoom)) ? Number(recipe.zoom) : 1,
     cropX: fraction(recipe.cropX), cropY: fraction(recipe.cropY),
     seamless: Boolean(recipe.seamless),
   };
+}
+
+// The engine still accepts shorter legacy ramps. The editor creates 8..16 swatches.
+export function isPalette(colors) {
+  return Array.isArray(colors) && colors.length >= 4 && colors.length <= 16 &&
+    colors.every(c => typeof c === 'string' && /^#[a-f0-9]{6}$/i.test(c));
+}
+
+const rgb = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
+
+// Insert into the largest gap; when shrinking, drop the least distinct interior stop.
+// Never interpolate across the stone/moss or metal/rust boundary.
+export function resizePalette(recipe, count) {
+  const { palette, profile, splitAt } = normalizeRecipe(recipe);
+  if (!isPalette(palette) || !Number.isInteger(count) || count < 8 || count > 16) throw Error('Invalid palette size');
+  const distance = (a, b) => (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2;
+  function resize(stops, size) {
+    const colors = stops.map(rgb);
+    while (colors.length < size) {
+      let gap = -1, at = 1;
+      for (let i = 1; i < colors.length; i++) {
+        const d = distance(colors[i - 1], colors[i]);
+        if (d > gap) { gap = d; at = i; }
+      }
+      colors.splice(at, 0, colors[at].map((c, k) => Math.round((c + colors[at - 1][k]) / 2)));
+    }
+    while (colors.length > size) {
+      let loss = Infinity, at = 1;
+      for (let i = 1; i < colors.length - 1; i++) {
+        const d = distance(colors[i - 1], colors[i]) + distance(colors[i], colors[i + 1]);
+        if (d < loss) { loss = d; at = i; }
+      }
+      colors.splice(at, 1);
+    }
+    return colors.map(c => '#' + c.map(v => v.toString(16).padStart(2, '0')).join(''));
+  }
+  if (!splitRamp(profile)) return { palette: resize(palette, count), splitAt: 0 };
+  const old = splitAt || Math.floor(palette.length / 2), next = Math.floor(count / 2);
+  return { palette: [...resize(palette.slice(0, old), next), ...resize(palette.slice(old), count - next)], splitAt: next };
 }
 
 // The square of the source that becomes the tile. Zoom 2 keeps half of the side, zoom 4 a quarter.
@@ -133,6 +174,117 @@ function grainAxis(lightness, n) {
   return across > along ? 'y' : 'x';
 }
 
+// The small eigenvector of the OKLab structure tensor follows the edge, not its normal.
+// Average products rather than angles so opposing gradients reinforce the same stroke.
+function tangents(planes, n) {
+  const mask = n - 1, total = n * n;
+  const xx = new Float32Array(total), xy = new Float32Array(total), yy = new Float32Array(total);
+  const radius = Math.max(1, Math.round(n / 128));
+  for (let c = 0; c < 3; c++) {
+    const p = blur(down2(planes[c], n), n, Math.max(1, Math.round(n / 320)));
+    const weight = c === 0 ? 1 : 2;
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+      const i = y * n + x;
+      const dx = p[y * n + ((x + 1) & mask)] - p[y * n + ((x - 1) & mask)];
+      const dy = p[((y + 1) & mask) * n + x] - p[((y - 1) & mask) * n + x];
+      xx[i] += weight * dx * dx; xy[i] += weight * dx * dy; yy[i] += weight * dy * dy;
+    }
+  }
+  const [a, b, c] = [xx, xy, yy].map(p => blur(blur(p, n, radius), n, radius));
+  const tx = new Float32Array(total), ty = new Float32Array(total), coherence = new Float32Array(total);
+  for (let i = 0; i < total; i++) {
+    const u = c[i] - a[i], v = -2 * b[i];
+    const confidence = Math.sqrt(u * u + v * v) / (a[i] + c[i] + 1e-7);
+    const angle = confidence > 0.05 ? Math.atan2(v, u) * 0.5 : 0;
+    tx[i] = Math.cos(angle); ty[i] = Math.sin(angle);
+    coherence[i] = smoothstep(0.05, 0.85, confidence);
+  }
+  return { tx, ty, coherence };
+}
+
+// For rotated quadrants, integrate a 2x2 footprint at each tap on the 2x source.
+// Bound the tap count even at 512 px; the axis-aligned path still uses integral images.
+function localKuwahara(planes, n, radius, strength, fidelity, flow) {
+  const w = 2 * n, mask = w - 1;
+  const [L, A, B] = planes.map(p => {
+    const samples = new Float32Array(w * w);
+    for (let y = 0; y < w; y++) for (let x = 0; x < w; x++) {
+      const next = (x + 1) & mask, row = y * w, below = ((y + 1) & mask) * w;
+      samples[row + x] = (p[row + x] + p[row + next] + p[below + x] + p[below + next]) * 0.25;
+    }
+    return samples;
+  });
+  const out = planes.map(() => new Float32Array(n * n));
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    const i = y * n + x, center = 2 * (y * w + x), stretch = strength * flow.coherence[i];
+    const tx = flow.tx[i], ty = flow.ty[i];
+    const along = radius * (1 + 4 * stretch), across = Math.max(1, radius * (1 - 0.8 * stretch));
+    const nu = Math.min(12, Math.round(along)), nv = Math.min(6, Math.round(across));
+    const den = 1 / ((nu + 1) * (nv + 1));
+    let best = Infinity;
+    for (let q = 0; q < 4; q++) {
+      const du = (q & 1 ? -along : along) / nu, dv = (q & 2 ? -across : across) / nv;
+      let l = 0, a = 0, b = 0, sum2 = 0;
+      for (let v = 0; v <= nv; v++) for (let u = 0; u <= nu; u++) {
+        const sx = (2 * x + Math.round(tx * u * du - ty * v * dv)) & mask;
+        const sy = (2 * y + Math.round(ty * u * du + tx * v * dv)) & mask;
+        const p = sy * w + sx, dl = L[p], da = A[p], db = B[p];
+        l += dl; a += da; b += db; sum2 += dl * dl + da * da + db * db;
+      }
+      l *= den; a *= den; b *= den;
+      const delta = (l - L[center]) ** 2 + (a - A[center]) ** 2 + (b - B[center]) ** 2;
+      const score = sum2 * den - l * l - a * a - b * b + fidelity * delta;
+      if (score < best) { best = score; out[0][i] = l; out[1][i] = a; out[2][i] = b; }
+    }
+  }
+  return out;
+}
+
+// Wrap the lattice, not a rotated coordinate system. All tile sizes are powers of two.
+function periodicNoise(n, seed) {
+  const mask = n - 1, grid = new Float32Array(n * n);
+  for (let i = 0; i < grid.length; i++) {
+    let h = i ^ seed;
+    h = Math.imul(h ^ (h >>> 16), 0x7feb352d);
+    h = Math.imul(h ^ (h >>> 15), 0x846ca68b);
+    grid[i] = ((h ^ (h >>> 16)) >>> 0) / 4294967296 - 0.5;
+  }
+  return (x, y) => {
+    const ix = Math.floor(x), iy = Math.floor(y), fx = x - ix, fy = y - iy;
+    const x0 = ix & mask, x1 = (ix + 1) & mask, y0 = (iy & mask) * n, y1 = ((iy + 1) & mask) * n;
+    return (grid[y0 + x0] * (1 - fx) + grid[y0 + x1] * fx) * (1 - fy) +
+           (grid[y1 + x0] * (1 - fx) + grid[y1 + x1] * fx) * fy;
+  };
+}
+
+function charcoalMask(n, flow) {
+  const hairs = periodicNoise(n, 0x2d89), tufts = periodicNoise(n / 2, 0x7c15);
+  const radius = Math.max(3, Math.round(n / 48)), scale = 1 / Math.sqrt(2 * radius + 1);
+  return (x, y, i) => {
+    const dx = flow.tx[i], dy = flow.ty[i];
+    let thin = 0, broad = 0;
+    // Symmetric line integrals are invariant to the tangent flipping sign. A little
+    // unfiltered tooth breaks the long marks into dry streaks, not a global noise pass.
+    for (let k = -radius; k <= radius; k++) {
+      thin += hairs(x + dx * k, y + dy * k);
+      broad += tufts(x * 0.5 + dx * k, y * 0.5 + dy * k);
+    }
+    const grain = (0.84 * thin + 0.46 * broad) * scale + 0.24 * hairs(x + 31, y + 17);
+    return smoothstep(-0.5, 0.5, grain);
+  };
+}
+
+// Positive curvature at a medium scale, feathered across the shoulders of a hollow.
+function ambientOcclusion(height, n, span) {
+  const radius = Math.max(3, Math.round(n / 28));
+  const near = blur(blur(height, n, 1), n, Math.max(1, Math.round(radius / 5)));
+  const surround = blur(blur(near, n, radius), n, radius);
+  // Use unclipped heights: a small pit can fall entirely below the relief percentile.
+  const scale = Math.max(4 / 255, span);
+  for (let i = 0; i < near.length; i++) near[i] = smoothstep(0.01, 0.4, (surround[i] - near[i]) / scale);
+  return blur(near, n, Math.max(1, Math.round(radius / 3)));
+}
+
 // Dead zone. A periodic bilateral grid (x, y, lightness) finds the regional dominant color
 // without mixing a chip into the wall around it. Pixels closer to that color than the threshold
 // collapse onto it; a real change of color or height keeps its own value.
@@ -207,9 +359,10 @@ function flattenCalm(planes, elevation, w, amount) {
 
 // A flattened surface must land on the center of one tone, not on the frontier between two.
 // The tone axis is warped so that every populated mode sits on an integer level.
-function centerModes(band, groups, ids, levels) {
-  const bins = (levels - 1) * 8 + 1, total = band.length;
+function centerModes(band, groups, ids, tops) {
+  const total = band.length;
   for (const id of ids) {
+    const levels = tops[id] + 1, bins = (levels - 1) * 8 + 1;
     const hist = new Float64Array(bins);
     let members = 0;
     for (let i = 0; i < total; i++) if (groups[i] === id) { hist[Math.round(band[i] * 8)]++; members++; }
@@ -243,7 +396,7 @@ function centerModes(band, groups, ids, levels) {
 // 1. Ink line: a valley at most two pixels wide becomes one solid darker pixel and its shoulders
 //    return to the face they belong to.
 // 2. Edge snap: a pixel caught halfway up a steep ramp moves to the closer side (ties go to the joint).
-function reinforceJoints(band, groups, n, top, strength) {
+function reinforceJoints(band, groups, n, tops, strength) {
   const total = n * n, at = (x, y) => ((y + n) % n) * n + (x + n) % n;
   const pull = clamp(strength * 1.6);
   const axes = [[1, 0], [0, 1], [1, 1], [1, -1]];
@@ -339,16 +492,17 @@ function reinforceJoints(band, groups, n, top, strength) {
         target = v - lo <= contrast * 0.5 ? lo : hi;
       }
     }
-    band[i] = clamp(v + (target - v) * pull, 0, top);
+    band[i] = clamp(v + (target - v) * pull, 0, tops[group]);
   }
   return mark;
 }
 
 export function stylize(rgba, heightRgba, input) {
   const recipe = normalizeRecipe(input);
-  const { size: n, profile, palette, simplify, relief, dither, delight, calm, grain, grout, seamless } = recipe;
+  const { size: n, profile, palette, simplify, relief, dither, delight, calm, grain, grout, brush, ao, seamless } = recipe;
   if (![64, 128, 256, 512].includes(n) || rgba.length !== n * n * 16) throw Error('Invalid input dimensions');
-  if (!Array.isArray(palette) || palette.length < 4 || palette.length > 16 || palette.some(c => !/^#[a-f0-9]{6}$/i.test(c))) throw Error('Invalid palette');
+  if (heightRgba && heightRgba.length !== rgba.length) throw Error('Invalid height dimensions');
+  if (!isPalette(palette)) throw Error('Invalid palette');
   const w = n * 2, count = w * w;
   let planes = Array.from({ length: 3 }, () => new Float32Array(count));
   for (let i = 0; i < count; i++) {
@@ -387,14 +541,21 @@ export function stylize(rgba, heightRgba, input) {
   }
 
   const radius = Math.max(1, Math.round((1 + simplify * 0.075) * n / 256 * (profile === 'tile' ? 0.42 : 1)));
-  let rx = radius, ry = radius;
-  if (grain > 0) {
-    const axis = recipe.grainAxis === 'auto' ? grainAxis(planes[0], w) : recipe.grainAxis;
-    const long = Math.max(radius, Math.round(radius * (1 + 4 * grain / 100)));
-    const short = Math.max(1, Math.round(radius * (1 - 0.8 * grain / 100)));
-    if (axis === 'x') { rx = long; ry = short; } else { rx = short; ry = long; }
+  const fidelity = profile === 'tile' ? 0.85 : 0.12;
+  const local = grain > 0 && recipe.grainAxis === 'local', charcoal = brush > 0 && dither > 0;
+  const flow = local || charcoal ? tangents(planes, n) : null;
+  if (local) {
+    planes = localKuwahara(planes, n, radius, grain / 100, fidelity, flow);
+  } else {
+    let rx = radius, ry = radius;
+    if (grain > 0) {
+      const axis = recipe.grainAxis === 'auto' ? grainAxis(planes[0], w) : recipe.grainAxis;
+      const long = Math.max(radius, Math.round(radius * (1 + 4 * grain / 100)));
+      const short = Math.max(1, Math.round(radius * (1 - 0.8 * grain / 100)));
+      if (axis === 'x') { rx = long; ry = short; } else { rx = short; ry = long; }
+    }
+    planes = simplifyPlanes(planes, w, rx, ry, fidelity).map(p => down2(p, n));
   }
-  planes = simplifyPlanes(planes, w, rx, ry, profile === 'tile' ? 0.85 : 0.12).map(p => down2(p, n));
 
   const [L, A, B] = planes, total = n * n;
   // With a dead zone the tone range comes from the surface before flattening,
@@ -402,12 +563,18 @@ export function stylize(rgba, heightRgba, input) {
   const [lo, span] = range(toneGuide || L);
   const height = elevation ? down2(elevation, n) : L.slice();
   const [hlo, hspan] = range(height, 0.035, 0.965);
+  const shadow = ao > 0 ? ambientOcclusion(height, n, hspan) : null;
   for (let i = 0; i < total; i++) height[i] = clamp((height[i] - hlo) / hspan);
   const form = blur(height, n, 1), macro = blur(form, n, Math.max(2, Math.round(n / 64)));
   const band = new Float32Array(total), groups = new Uint8Array(total);
   const indices = new Uint8Array(total);
-  const split = profile === 'metal' || profile === 'stone';
-  const levels = split ? Math.floor(palette.length / 2) : palette.length;
+  const split = splitRamp(profile);
+  const levels = split ? recipe.splitAt || Math.floor(palette.length / 2) : palette.length;
+  // Old hand-authored odd palettes used two floor(N/2) ramps. Only an explicit split
+  // assigns the extra swatch, so resizing can use all colors without changing old renders.
+  const tops = new Uint8Array(palette.length);
+  tops[0] = levels - 1;
+  if (split) tops[levels] = (recipe.splitAt ? palette.length - levels : levels) - 1;
   for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
     const i = y * n + x, h = form[i], value = clamp((L[i] - lo) / span);
     const dx = form[y * n + (x + 1) % n] - form[y * n + (x + n - 1) % n];
@@ -430,17 +597,26 @@ export function stylize(rgba, heightRgba, input) {
     const shade = (bevel + crease * 0.7) * (relief / 65) * (heightRgba ? 1 : 0.38);
     // Inside a calm area the relief would only redraw the grain that was just flattened.
     t += calmMap ? shade * (1 - 0.9 * calmMap[i]) : shade;
-    band[i] = clamp(t) * (levels - 1);
+    band[i] = clamp(t) * tops[groups[i]];
     indices[i] = groups[i] + Math.round(band[i]);
   }
   let ink = null;
-  if (calmMap || grout > 0) {
-    if (calmMap) centerModes(band, groups, split ? [0, levels] : [0], levels);
-    if (grout > 0) ink = reinforceJoints(band, groups, n, levels - 1, grout / 100);
-    for (let i = 0; i < total; i++) indices[i] = groups[i] + Math.round(band[i]);
+  if (calmMap || grout > 0 || ao > 0) {
+    if (calmMap) centerModes(band, groups, split ? [0, levels] : [0], tops);
+    if (grout > 0) ink = reinforceJoints(band, groups, n, tops, grout / 100);
+    // Do not feed the soft shadow into line detection or dither a solid ink pixel.
+    const strength = ao / 100 * (elevation ? 0.34 : 0.2);
+    for (let i = 0; i < total; i++) {
+      if (shadow && ink?.[i] !== 2) {
+        const depth = shadow[i] * strength * (calmMap ? 1 - 0.65 * calmMap[i] : 1);
+        band[i] = Math.max(0, band[i] - depth * tops[groups[i]]);
+      }
+      indices[i] = groups[i] + Math.round(band[i]);
+    }
   }
   // Clean isolated clusters before dithering, never erase the intentional hatch.
   const clean = indices.slice();
+  const bristles = charcoal ? charcoalMask(n, flow) : null;
   for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
     const i = y * n + x, counts = new Uint8Array(palette.length);
     for (let j = -1; j <= 1; j++) for (let k = -1; k <= 1; k++) if (j || k)
@@ -452,7 +628,8 @@ export function stylize(rgba, heightRgba, input) {
     }
     const v = band[i], part = v - Math.floor(v), width = dither / 100 * 0.48;
     if (clean[i] === indices[i] && width > 0 && Math.abs(part - 0.5) < width) {
-      const threshold = (bayer[(y % 4) * 4 + x % 4] + 0.5) / 16;
+      let threshold = (bayer[(y % 4) * 4 + x % 4] + 0.5) / 16;
+      if (bristles) threshold += (bristles(x, y, i) - threshold) * (brush / 100);
       clean[i] = groups[i] + Math.floor(v) + Number((part - 0.5 + width) / (2 * width) > threshold);
     }
   }
@@ -460,7 +637,7 @@ export function stylize(rgba, heightRgba, input) {
     for (let y = 0; y < n; y++) clean[y * n + n - 1] = clean[y * n];
     clean.set(clean.slice(0, n), (n - 1) * n);
   }
-  const colors = palette.map(hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16)));
+  const colors = palette.map(rgb);
   const pixels = new Uint8ClampedArray(total * 4), used = new Set();
   for (let i = 0; i < total; i++) {
     const c = colors[clean[i]]; used.add(palette[clean[i]].toLowerCase());

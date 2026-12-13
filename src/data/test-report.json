@@ -1,5 +1,5 @@
 {
-  "engine": "TexelLab 2.1",
+  "engine": "TexelLab 2.2",
   "tests": [
     {
       "material": "Tijolo aparente",
@@ -8,12 +8,14 @@
         256
       ],
       "zoom": 1,
-      "colors": 8,
+      "colors": 12,
       "sourceChecksum": "verified",
       "palette": "exact",
+      "paletteLength": 12,
       "deterministic": true,
       "mosaic": "9 identical tiles",
-      "sha256": "14c2051dea9ed0433c38d735874e616a64be93cb17387959641f71d747d6cb10"
+      "oppositeEdges": "identical",
+      "sha256": "f88e8546cd1632a75f709bfa514ddc0ab0df7d298e6b79932eab39e06c97d4d3"
     },
     {
       "material": "Pedra com musgo",
@@ -22,12 +24,14 @@
         256
       ],
       "zoom": 1,
-      "colors": 7,
+      "colors": 14,
       "sourceChecksum": "verified",
       "palette": "exact",
+      "paletteLength": 16,
       "deterministic": true,
       "mosaic": "9 identical tiles",
-      "sha256": "4e9eab8847408d0b564d4be28118f452c8e55e0cb3c18c87463821948bd31bdc"
+      "oppositeEdges": "identical",
+      "sha256": "5ede84791815ddcd0ec72fa2d9b2b59ac2342fa417f356adb6a59d4bec7556ff"
     },
     {
       "material": "Madeira rústica",
@@ -36,12 +40,14 @@
         256
       ],
       "zoom": 1,
-      "colors": 8,
+      "colors": 12,
       "sourceChecksum": "verified",
       "palette": "exact",
+      "paletteLength": 12,
       "deterministic": true,
       "mosaic": "9 identical tiles",
-      "sha256": "9596622c877ffbc73976aa70ce5081f97fe784ce247835f2b346944d77a94652"
+      "oppositeEdges": "identical",
+      "sha256": "b482db8997a739b9fa6afdc212f5a14372c57049ea316e6146a129d1d6368d12"
     },
     {
       "material": "Azulejo floral",
@@ -53,9 +59,11 @@
       "colors": 7,
       "sourceChecksum": "verified",
       "palette": "exact",
+      "paletteLength": 8,
       "deterministic": true,
       "mosaic": "9 identical tiles",
-      "sha256": "7373c23d3d1958dba78ace31fcfa2725b6bbcfc041e6331bd14e138d3ebd22d9"
+      "oppositeEdges": "identical",
+      "sha256": "cf9e13b46c97eed2777703a7426278856b465d30f0ea1aace4bcbaadd3ba8a7c"
     },
     {
       "material": "Metal oxidado",
@@ -64,12 +72,14 @@
         256
       ],
       "zoom": 1,
-      "colors": 8,
+      "colors": 10,
       "sourceChecksum": "verified",
       "palette": "exact",
+      "paletteLength": 12,
       "deterministic": true,
       "mosaic": "9 identical tiles",
-      "sha256": "b847f0b12f515c3a90445faf3ba8aca3cad22334283b7af7bcf8c983b6c7193d"
+      "oppositeEdges": "identical",
+      "sha256": "635c4f5db5b36b97d2c50bbecc3ade0871c22219dcd8dda99a366ec11d3f0148"
     },
     {
       "material": "Reboco antigo",
@@ -81,41 +91,85 @@
       "colors": 8,
       "sourceChecksum": "verified",
       "palette": "exact",
+      "paletteLength": 8,
       "deterministic": true,
       "mosaic": "9 identical tiles",
-      "sha256": "7487d0697b65b19592c436e45e6a071e779b495015ddcfdfd210d915eb6e05e5"
+      "oppositeEdges": "identical",
+      "sha256": "ab61e4b0c58d486edaacca31b67d4756c6ea9496d47a0c3435e9a9f33557ff67"
     }
   ],
   "compatibility": [
     {
       "material": "Tijolo aparente",
       "recipe": "2.0",
-      "pixels": "identical"
+      "pixels": "identical",
+      "png": "identical"
     },
     {
       "material": "Pedra com musgo",
       "recipe": "2.0",
-      "pixels": "identical"
+      "pixels": "identical",
+      "png": "identical"
     },
     {
       "material": "Madeira rústica",
       "recipe": "2.0",
-      "pixels": "identical"
+      "pixels": "identical",
+      "png": "identical"
     },
     {
       "material": "Azulejo floral",
       "recipe": "2.0",
-      "pixels": "identical"
+      "pixels": "identical",
+      "png": "identical"
     },
     {
       "material": "Metal oxidado",
       "recipe": "2.0",
-      "pixels": "identical"
+      "pixels": "identical",
+      "png": "identical"
     },
     {
       "material": "Reboco antigo",
       "recipe": "2.0",
-      "pixels": "identical"
+      "pixels": "identical",
+      "png": "identical"
+    },
+    {
+      "material": "Tijolo aparente",
+      "recipe": "2.1",
+      "pixels": "identical",
+      "png": "identical"
+    },
+    {
+      "material": "Pedra com musgo",
+      "recipe": "2.1",
+      "pixels": "identical",
+      "png": "identical"
+    },
+    {
+      "material": "Madeira rústica",
+      "recipe": "2.1",
+      "pixels": "identical",
+      "png": "identical"
+    },
+    {
+      "material": "Azulejo floral",
+      "recipe": "2.1",
+      "pixels": "identical",
+      "png": "identical"
+    },
+    {
+      "material": "Metal oxidado",
+      "recipe": "2.1",
+      "pixels": "identical",
+      "png": "identical"
+    },
+    {
+      "material": "Reboco antigo",
+      "recipe": "2.1",
+      "pixels": "identical",
+      "png": "identical"
     }
   ]
 }

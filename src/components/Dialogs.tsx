@@ -2,6 +2,7 @@ import { useRef, useState } from 'react'
 import { Check, ChevronDown, Download, FileImage, FileJson, FolderArchive, Grid3X3, ImagePlus, LoaderCircle, Palette, Upload, X } from 'lucide-react'
 import { Modal } from './Modal'
 import type { Material, Recipe } from '../types'
+import { ENGINE_VERSION } from '../lib/engine'
 import { exportMaterial, prepareUpload } from '../lib/files'
 import { downloadReport } from '../lib/downloads'
 
@@ -22,7 +23,7 @@ export function ExportDialog({ material, recipe, result, colors, onClose, notify
   }
   return <Modal title="Exportar textura" eyebrow="OUTPUT / EXPORTAÇÃO" onClose={onClose}>
     <div className="export-summary"><img src={result} alt="Resultado a exportar" className="pixelated" /><div><strong>{material.name}</strong>
-      <p>{recipe.size} × {recipe.size} px <span>/</span> {colors} cores usadas{recipe.zoom > 1 && <> <span>/</span> recorte {recipe.zoom}×</>}</p></div></div>
+      <p>{recipe.size} × {recipe.size} px <span>/</span> {colors} de {recipe.palette.length} cores{recipe.zoom > 1 && <> <span>/</span> recorte {recipe.zoom}×</>}</p></div></div>
     <div className="format-list" role="radiogroup" aria-label="Formato de exportação">{formats.map(({ id, title, note, icon: Icon, ext }) => <label key={id} className={`format-option ${kind === id ? 'chosen' : ''}`}>
       <input type="radio" name="format" value={id} checked={kind === id} onChange={() => setKind(id)} /><Icon size={19} /><span><strong>{title}</strong><small>{note}</small></span><span className="format-ext">{ext}</span></label>)}</div>
     {error && <p className="error-message" role="alert">{error}</p>}
@@ -35,7 +36,7 @@ export function ImportDialog({ presets, onImport, onClose }: { presets: Material
   const input = useRef<HTMLInputElement>(null)
   const [photo, setPhoto] = useState(''), [name, setName] = useState(''), [preset, setPreset] = useState('brick')
   const [drag, setDrag] = useState(false), [error, setError] = useState(''), [working, setWorking] = useState(false)
-  const [delight, setDelight] = useState(true), [seamless, setSeamless] = useState(false)
+  const [delight, setDelight] = useState(true), [seamless, setSeamless] = useState(true)
   async function read(file?: File) {
     if (!file) return
     setWorking(true); setError('')
@@ -62,17 +63,17 @@ export function ImportDialog({ presets, onImport, onClose }: { presets: Material
     <label className="form-field">Perfil de material<span className="select-wrap"><select value={preset} onChange={e => setPreset(e.target.value)}>{presets.map(p => <option key={p.id} value={p.id}>{p.category} · {p.name}</option>)}</select><ChevronDown size={14} /></span></label>
     <label className="checkbox-row"><input type="checkbox" checked={delight} onChange={e => setDelight(e.target.checked)} /><span>Compensar iluminação da fotografia</span></label>
     <label className="checkbox-row"><input type="checkbox" checked={seamless} onChange={e => setSeamless(e.target.checked)} /><span>Aproximar bordas para repetição</span></label>
-    <p className="form-hint">Sem mapa de altura, o relevo usa uma estimativa tonal suave. No laboratório você ajusta o recorte, o Delight, a zona morta, os veios e o rejunte; confira as emendas no mosaico.</p>
+    <p className="form-hint">Sem mapa de altura, o relevo e a oclusão usam os tons da foto. Ajuste as pinceladas no laboratório e confira as emendas no mosaico.</p>
     {error && <p className="error-message" role="alert">{error}</p>}
     <div className="modal-actions"><button className="button button-secondary" onClick={onClose}>Cancelar</button><button className="button button-primary" disabled={!photo || working} onClick={submit}><Upload size={15} />Abrir no laboratório</button></div>
   </Modal>
 }
 
 export function ReportDialog({ materials, onClose }: { materials: Material[]; onClose: () => void }) {
-  return <Modal title="Relatório de testes" eyebrow="VALIDAÇÃO / PIPELINE 2.1" onClose={onClose}>
-    <p className="modal-description">Os PNGs foram reabertos e comparados à paleta. Uma segunda execução produziu os mesmos pixels nos seis materiais, e as seis receitas da versão 2.0 continuam gerando exatamente os pixels de antes.</p>
+  return <Modal title="Relatório de testes" eyebrow={`VALIDAÇÃO / PIPELINE ${ENGINE_VERSION}`} onClose={onClose}>
+    <p className="modal-description">As seis texturas usam apenas as cores da rampa e se repetem pixel a pixel em outra execução. As 12 receitas de referência das versões 2.0 e 2.1 mantêm os mesmos pixels e PNGs.</p>
     <div className="report-table">{materials.map(m => <div key={m.id}><Check size={15} /><span>{m.name}</span><small>{m.size}²{m.zoom && m.zoom > 1 ? ` · recorte ${m.zoom}×` : ''} · {m.usedColors} cores</small></div>)}</div>
-    <p className="form-hint">Também verificamos as nove cópias de cada mosaico. A qualidade artística e a visibilidade da emenda precisam de inspeção visual.</p>
+    <p className="form-hint">Verificamos os pixels das nove cópias e a igualdade entre as bordas opostas. Em fotos importadas, inspecione também o alinhamento do desenho.</p>
     <a className="button button-primary full-button" href="#relatorio" onClick={e => { e.preventDefault(); downloadReport() }}><FileJson size={16} />Baixar relatório JSON</a>
   </Modal>
 }

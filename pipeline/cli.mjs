@@ -2,7 +2,7 @@ import sharp from 'sharp';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { stylize, gpl, cropRect, normalizeRecipe, ENGINE_VERSION } from './engine.mjs';
+import { stylize, gpl, cropRect, isPalette, resizePalette, normalizeRecipe, ENGINE_VERSION } from './engine.mjs';
 
 // Decodes at twice the output size. Zoom 2 and 4 cut a sub-block of the source first.
 export async function decodeFile(file, recipe) {
@@ -16,19 +16,29 @@ export async function decodeFile(file, recipe) {
     .extract({ left, top, width: side, height: side }).resize(n * 2, n * 2, { fit: 'fill' }).raw().toBuffer();
 }
 
+export async function encodeTile(pixels, { size, palette }) {
+  const raw = Buffer.from(pixels.buffer, pixels.byteOffset, pixels.byteLength);
+  const image = sharp(raw, { raw: { width: size, height: size, channels: 4 } });
+  const indexed = await image.png({ palette: true, colours: palette.length, dither: 0, effort: 8 }).toBuffer();
+  // A quantizer may merge two near-identical edited swatches. Never export changed pixels.
+  const decoded = await sharp(indexed).ensureAlpha().raw().toBuffer();
+  return decoded.equals(raw) ? indexed : image.png({ palette: false }).toBuffer();
+}
+
 export async function renderFile(input, height, recipe, directory) {
   const n = recipe.size;
+  if (![64, 128, 256, 512].includes(n)) throw Error('Invalid size');
   const [rgb, h] = await Promise.all([decodeFile(input, recipe), height ? decodeFile(height, recipe) : null]);
   const result = stylize(rgb, h, recipe);
-  const image = sharp(Buffer.from(result.pixels), { raw: { width: n, height: n, channels: 4 } });
-  const encoded = await image.png({ palette: true, colours: recipe.palette.length, dither: 0, effort: 8 }).toBuffer();
+  const encoded = await encodeTile(result.pixels, recipe);
+  const { isPalette: indexed } = await sharp(encoded).metadata();
   await fs.mkdir(directory, { recursive: true });
   await Promise.all([
     fs.writeFile(path.join(directory, 'illustrated.png'), encoded),
     sharp(encoded).resize(n * 4, n * 4, { kernel: 'nearest' }).png().toFile(path.join(directory, 'preview.png')),
     sharp({ create: { width: n * 3, height: n * 3, channels: 3, background: '#000000' } })
       .composite(Array.from({ length: 9 }, (_, i) => ({ input: encoded, left: i % 3 * n, top: Math.floor(i / 3) * n })))
-      .png({ palette: true, dither: 0 }).toFile(path.join(directory, 'mosaic.png')),
+      .png(indexed ? { palette: true, dither: 0 } : {}).toFile(path.join(directory, 'mosaic.png')),
     fs.writeFile(path.join(directory, 'palette.gpl'), gpl(recipe.palette, recipe.name || 'TexelLab')),
     fs.writeFile(path.join(directory, 'recipe.json'), JSON.stringify(recipe, null, 2)),
   ]);
@@ -45,11 +55,15 @@ node cli.mjs --input photo.jpg [--preset brick|stone|wood|tile|metal|plaster] [-
   --simplify 0..100         tamanho das formas (Kuwahara)
   --calm 0..100             zona morta: achata o que é calmo antes do filtro
   --grain 0..100            alonga a janela no eixo dos veios
-  --grain-axis auto|x|y     eixo dos veios (x = horizontal, y = vertical)
+  --grain-axis auto|x|y|local   eixo global ou tangente local às bordas
   --relief 0..100           luz nas quinas do mapa de altura
+  --ao 0..100               oclusão ambiental suave nas concavidades
   --grout 0..100            encaixe de borda e linha fina de rejunte
   --dither 0..100           largura da trama entre tons vizinhos
-  --seamless                aproxima as bordas para repetição
+  --brush 0..100            mistura Bayer e carvão na faixa de dithering
+  --colors 8..16            redimensiona a rampa mantendo os extremos
+  --palette "#rrggbb,..."   define 8 a 16 cores em ordem, separadas por vírgula
+  --seamless / --no-seamless   ativa ou desativa a costura das bordas
   --recipe recipe.json      aplica uma receita exportada`;
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
@@ -58,14 +72,18 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   if (!get('--input') || args.includes('--help')) console.log(help);
   else {
     const presets = JSON.parse(await fs.readFile(new URL('./presets.json', import.meta.url), 'utf8'));
-    const base = presets.find(p => p.id === (get('--preset') || 'brick'));
+    // A saved recipe must not silently inherit the new preset's brush, AO, crop or local axis.
+    const saved = get('--recipe') ? JSON.parse(await fs.readFile(get('--recipe'), 'utf8')) : null;
+    const base = get('--preset') ? presets.find(p => p.id === get('--preset'))
+      : presets.find(p => p.id === saved?.profile) ?? presets[0];
     if (!base) throw Error('Unknown preset. Run --help.');
-    const recipe = { ...base, ...(get('--recipe') ? JSON.parse(await fs.readFile(get('--recipe'), 'utf8')) : {}) };
-    for (const key of ['size', 'zoom', 'simplify', 'dither', 'relief', 'calm', 'grain', 'grout'])
-      if (get('--' + key) !== undefined) recipe[key] = Number(get('--' + key));
+    const recipe = saved ? { ...base, ...normalizeRecipe({}), ...saved } : { ...base };
+    const amounts = ['simplify', 'dither', 'relief', 'calm', 'grain', 'grout', 'brush', 'ao'];
+    for (const key of ['size', 'zoom', ...amounts])
+      if (args.includes('--' + key)) recipe[key] = Number(get('--' + key));
     if (args.includes('--delight')) recipe.delight = /^\d+(\.\d+)?$/.test(get('--delight') || '') ? Number(get('--delight')) : 55;
-    for (const key of ['simplify', 'dither', 'relief', 'calm', 'grain', 'grout', 'delight']) {
-      const value = recipe[key] === true ? 55 : Number(recipe[key] ?? 0);
+    for (const key of [...amounts, 'delight']) {
+      const value = key === 'delight' && recipe[key] === true ? 55 : Number(recipe[key] ?? 0);
       if (!Number.isFinite(value) || value < 0 || value > 100) throw Error('Invalid ' + key);
     }
     if (![1, 2, 4].includes(Number(recipe.zoom ?? 1))) throw Error('Invalid zoom');
@@ -73,11 +91,22 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       recipe[key] = Number(get(flag));
       if (!(recipe[key] >= 0 && recipe[key] <= 1)) throw Error('Invalid ' + flag);
     }
-    if (get('--grain-axis') !== undefined) {
-      if (!['auto', 'x', 'y'].includes(get('--grain-axis'))) throw Error('Invalid --grain-axis');
+    if (args.includes('--grain-axis')) {
+      if (!['auto', 'x', 'y', 'local'].includes(get('--grain-axis'))) throw Error('Invalid --grain-axis');
       recipe.grainAxis = get('--grain-axis');
     }
+    if (args.includes('--palette')) {
+      const colors = get('--palette')?.split(',').map(c => c.trim());
+      if (!isPalette(colors) || colors.length < 8) throw Error('Invalid --palette');
+      recipe.palette = colors;
+      recipe.splitAt = 0;
+    }
+    if (args.includes('--colors') || args.includes('--palette')) {
+      const count = args.includes('--colors') ? Number(get('--colors')) : recipe.palette.length;
+      Object.assign(recipe, resizePalette(recipe, count));
+    }
     if (args.includes('--seamless')) recipe.seamless = true;
+    if (args.includes('--no-seamless')) recipe.seamless = false;
     const { result } = await renderFile(get('--input'), get('--height'), recipe, get('--out') || 'output');
     console.log(`${recipe.size} x ${recipe.size}, ${result.usedColors} colors. PNG, preview, mosaic, GPL, and recipe exported.`);
   }

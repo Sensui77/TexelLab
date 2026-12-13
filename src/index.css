@@ -33,16 +33,23 @@
 @media(min-width:901px){.panel-bar h2{font-size:14px}.resolution-row,.field-heading{font-size:12.5px}.view-tabs button{font-size:11px}.stage-label{font-size:9.5px}.preview-meta{font-size:10.5px}.export-button{font-size:13px}.material-caption h3{font-size:14.5px}.collection-footnote{font-size:9.5px}.view-library{font-size:12px}}
 @media(max-width:360px){:root{--gutter:13px}.brand{font-size:21px;gap:6px}.brand svg{width:24px;height:24px}.main-nav{gap:11px}.main-nav a{font-size:10.5px}.collection-heading{gap:5px}.section-heading{gap:5px}.section-heading h2{font-size:16px}.inspector-body{gap:12px}.page-intro h1{font-size:31px}}
 
-/* TexelLab 2.1: the inspector is grouped into input, shapes and finish. */
-.workbench{grid-template-columns:minmax(0,1fr) clamp(304px,24vw,368px)}
-.inspector-body{justify-content:flex-start;gap:14px}
-.inspector-section{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:11px 16px;align-items:end}
+/* The mosaic stays square even in a tall inspector, with integer-sized tile cells. */
+.mosaic-stage{container-type:size}
+.mosaic-square{inset:0;margin:auto;width:min(100cqw,100cqh);width:round(down,min(100cqw,100cqh),3px);height:auto;bottom:auto;top:50%;transform:translateY(-50%);grid-template-columns:repeat(3,minmax(0,1fr));grid-template-rows:repeat(3,minmax(0,1fr))}
+.mosaic-square img{min-width:0}
+
+/* Inspector */
+.workbench{grid-template-columns:minmax(0,1fr) clamp(312px,25vw,375px)}
+.inspector-body{justify-content:flex-start;gap:12px;padding:14px 18px 16px}
+.inspector-section{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:9px 16px;align-items:end}
 .section-label{grid-column:1/-1;display:flex;align-items:center;gap:9px;margin:0;font:500 9px/1.4 var(--mono);letter-spacing:1.6px;text-transform:uppercase;color:#8e9785}
 .section-label:after{content:'';flex:1;height:1px;background:#32372c}
 .field-stack{display:flex;flex-direction:column;gap:5px;min-width:0;font-size:12px;line-height:17px;color:#d9dfd2}
 .field-stack .select-wrap{width:100%}
 .field-row{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:12px;line-height:17px;color:#d9dfd2}
-.field-row .segmented{flex:0 1 150px}
+.field-row .axes{flex:0 1 185px}
+.field-row>span{white-space:nowrap}
+.axes button{flex:1 0 auto;min-height:22px}
 .segmented{display:flex;gap:1px;padding:2px;background:#151712;border:1px solid #32372c;border-radius:4px}
 .segmented button{flex:1;display:inline-flex;align-items:center;justify-content:center;gap:5px;min-height:25px;padding:0 5px;border:0;border-radius:3px;background:transparent;color:#9ea595;font:500 10.5px/1 var(--mono);transition:color .15s,background .15s}
 .segmented button:hover{color:var(--text)}
@@ -60,11 +67,18 @@
 .crop-copy button{display:flex;align-items:center;gap:5px;margin-top:4px;padding:2px 0;border:0;background:none;color:#b6bcae;font-size:11px;transition:color .15s}
 .crop-copy button:hover:not(:disabled){color:var(--lime)}
 .crop-copy button:disabled{cursor:default;opacity:.4}
-.inspector-body .palette-field{padding-top:12px;border-top:1px solid #353b2d}
+.brush-hint{grid-column:1/-1;color:#c3d5af;font-size:11px}
+.inspector-body .palette-field{padding-top:9px;border-top:1px solid #353b2d}
+.palette-strip{flex-direction:column;margin-top:7px;gap:3px}
+.palette-row{display:flex;gap:3px}
+.palette-row label{min-width:0;height:23px;border-radius:3px}
+.color-count select{padding:3px 23px 3px 8px;font-size:10px;color:#c3d5af}
+.color-count>svg:last-child{right:6px}
 .meta-zoom{padding-left:9px;border-left:1px solid #42483a;color:#c3d5af}
 @media(min-width:901px){.field-stack,.field-row,.check-field{font-size:12.5px}}
-@media(max-width:1150px){.workbench{grid-template-columns:minmax(0,1fr) 292px}.inspector-section{gap:10px 12px}}
-@media(max-width:900px){.workbench{grid-template-columns:minmax(0,1fr) 252px}.inspector-section{grid-template-columns:minmax(0,1fr)}.field-row .segmented{flex-basis:120px}}
+@media(max-width:1150px){.workbench{grid-template-columns:minmax(0,1fr) 292px}.inspector-body{padding:13px 14px}.inspector-section{gap:9px 12px}.field-row{gap:6px}.axes button{padding:0 4px;gap:3px}.field-heading{gap:4px;font-size:12px}}
+@media(min-width:681px) and (max-width:900px){.workbench{grid-template-columns:minmax(0,1fr) 268px}.field-heading,.field-row,.check-field{font-size:11px}.field-row .axes{flex-basis:155px}.axes button:last-child svg{display:none}.preview-meta .meta-zoom{display:none}.field-stack select{padding-inline:7px 19px;font-size:10px}.field-stack .select-wrap>svg{right:6px}}
+@media(min-width:681px) and (max-height:820px){.page-intro{padding:20px 0}.page-intro h1{font-size:38px;margin:5px 0}.inspector-body{gap:10px;padding-block:12px}.inspector-section{row-gap:7px}}
 @media(max-width:680px){.workbench{grid-template-columns:minmax(0,1fr)}.inspector-body{display:flex;align-items:stretch;gap:15px;padding:16px}.inspector-section{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px 18px}.inspector-body .export-button{margin-top:0}}
-@media(max-width:460px){.inspector-body{padding:13px}.field-stack,.field-row,.check-field{font-size:11px}.crop-field{grid-template-columns:70px minmax(0,1fr)}.meta-zoom{display:none}}
-.thumb-tile img{object-position:50% 0}
+@media(max-width:460px){.inspector-body{padding:13px}.field-heading,.field-stack,.field-row,.check-field{font-size:11px}.crop-field{grid-template-columns:70px minmax(0,1fr)}.meta-zoom{display:none}.palette-row label{height:27px}}
+.thumb-tile img{object-position:center}

@@ -1,12 +1,20 @@
 GIMP Palette
 Name: Pedra com musgo
-Columns: 8
-# TexelLab 2.1
- 54  58  48	Cor 1
- 98 103  83	Cor 2
-145 150 128	Cor 3
-186 188 160	Cor 4
- 41  59  41	Cor 5
- 74  96  47	Cor 6
-115 134  65	Cor 7
-164 174 106	Cor 8
+Columns: 16
+# TexelLab 2.2
+ 32  35  51	Cor 1
+ 51  56  70	Cor 2
+ 72  79  87	Cor 3
+ 97 106 108	Cor 4
+128 135 121	Cor 5
+162 165 135	Cor 6
+193 190 152	Cor 7
+230 214 160	Cor 8
+ 22  41  43	Cor 9
+ 36  61  48	Cor 10
+ 52  79  50	Cor 11
+ 76 101  45	Cor 12
+101 125  49	Cor 13
+130 155  55	Cor 14
+166 181  76	Cor 15
+211 207 121	Cor 16
