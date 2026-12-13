@@ -7,6 +7,10 @@
   "simplify": 56,
   "dither": 12,
   "relief": 43,
+  "delight": 20,
+  "grain": 85,
+  "grainAxis": "auto",
+  "grout": 50,
   "palette": [
     "#352b25",
     "#54402f",

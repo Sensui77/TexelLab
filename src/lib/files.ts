@@ -1,4 +1,5 @@
 import { strToU8, zipSync } from 'fflate'
+import { gpl } from '../../pipeline/engine.mjs'
 import type { Material, Recipe } from '../types'
 
 export function saveBlob(blob: Blob, name: string) {
@@ -16,10 +17,8 @@ export async function loadImage(url: string): Promise<HTMLImageElement> {
   return img
 }
 
-export function paletteText(palette: string[], name: string) {
-  return `GIMP Palette\nName: ${name}\nColumns: ${palette.length}\n# TexelLab 2.0\n` +
-    palette.map((c, i) => [1, 3, 5].map(k => String(parseInt(c.slice(k, k + 2), 16)).padStart(3)).join(' ') + `\tCor ${i + 1}`).join('\n') + '\n'
-}
+// The same GPL writer as the CLI.
+export const paletteText = (palette: string[], name: string) => gpl(palette, name)
 
 export async function makePreview(url: string, n: number, tile: boolean) {
   const img = await loadImage(url)

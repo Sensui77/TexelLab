@@ -7,6 +7,8 @@
   "simplify": 76,
   "dither": 17,
   "relief": 33,
+  "calm": 50,
+  "grout": 20,
   "palette": [
     "#2d4744",
     "#496d67",

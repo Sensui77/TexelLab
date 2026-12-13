@@ -1,0 +1,121 @@
+{
+  "engine": "TexelLab 2.1",
+  "tests": [
+    {
+      "material": "Tijolo aparente",
+      "dimensions": [
+        256,
+        256
+      ],
+      "zoom": 1,
+      "colors": 8,
+      "sourceChecksum": "verified",
+      "palette": "exact",
+      "deterministic": true,
+      "mosaic": "9 identical tiles",
+      "sha256": "14c2051dea9ed0433c38d735874e616a64be93cb17387959641f71d747d6cb10"
+    },
+    {
+      "material": "Pedra com musgo",
+      "dimensions": [
+        256,
+        256
+      ],
+      "zoom": 1,
+      "colors": 7,
+      "sourceChecksum": "verified",
+      "palette": "exact",
+      "deterministic": true,
+      "mosaic": "9 identical tiles",
+      "sha256": "4e9eab8847408d0b564d4be28118f452c8e55e0cb3c18c87463821948bd31bdc"
+    },
+    {
+      "material": "Madeira rústica",
+      "dimensions": [
+        256,
+        256
+      ],
+      "zoom": 1,
+      "colors": 8,
+      "sourceChecksum": "verified",
+      "palette": "exact",
+      "deterministic": true,
+      "mosaic": "9 identical tiles",
+      "sha256": "9596622c877ffbc73976aa70ce5081f97fe784ce247835f2b346944d77a94652"
+    },
+    {
+      "material": "Azulejo floral",
+      "dimensions": [
+        128,
+        128
+      ],
+      "zoom": 4,
+      "colors": 7,
+      "sourceChecksum": "verified",
+      "palette": "exact",
+      "deterministic": true,
+      "mosaic": "9 identical tiles",
+      "sha256": "7373c23d3d1958dba78ace31fcfa2725b6bbcfc041e6331bd14e138d3ebd22d9"
+    },
+    {
+      "material": "Metal oxidado",
+      "dimensions": [
+        256,
+        256
+      ],
+      "zoom": 1,
+      "colors": 8,
+      "sourceChecksum": "verified",
+      "palette": "exact",
+      "deterministic": true,
+      "mosaic": "9 identical tiles",
+      "sha256": "b847f0b12f515c3a90445faf3ba8aca3cad22334283b7af7bcf8c983b6c7193d"
+    },
+    {
+      "material": "Reboco antigo",
+      "dimensions": [
+        256,
+        256
+      ],
+      "zoom": 1,
+      "colors": 8,
+      "sourceChecksum": "verified",
+      "palette": "exact",
+      "deterministic": true,
+      "mosaic": "9 identical tiles",
+      "sha256": "7487d0697b65b19592c436e45e6a071e779b495015ddcfdfd210d915eb6e05e5"
+    }
+  ],
+  "compatibility": [
+    {
+      "material": "Tijolo aparente",
+      "recipe": "2.0",
+      "pixels": "identical"
+    },
+    {
+      "material": "Pedra com musgo",
+      "recipe": "2.0",
+      "pixels": "identical"
+    },
+    {
+      "material": "Madeira rústica",
+      "recipe": "2.0",
+      "pixels": "identical"
+    },
+    {
+      "material": "Azulejo floral",
+      "recipe": "2.0",
+      "pixels": "identical"
+    },
+    {
+      "material": "Metal oxidado",
+      "recipe": "2.0",
+      "pixels": "identical"
+    },
+    {
+      "material": "Reboco antigo",
+      "recipe": "2.0",
+      "pixels": "identical"
+    }
+  ]
+}

@@ -31,10 +31,7 @@
       "md5": "d157c6d6dd774762b4269927a87fe9b5",
       "height_md5": "dc6fe3e52888f2fe5ef544cab2d2dd4c"
     },
-    "usedColors": 8,
-    "original": "/materials/brick/original.jpg",
-    "heightMap": "/materials/brick/height.jpg",
-    "result": "/materials/brick/illustrated.png"
+    "usedColors": 8
   },
   {
     "id": "stone",
@@ -68,10 +65,7 @@
       "md5": "ae70425d2aec4b8f454dc1762c1ec881",
       "height_md5": "152b18db095fa165fc64eede2e8f4903"
     },
-    "usedColors": 7,
-    "original": "/materials/stone/original.jpg",
-    "heightMap": "/materials/stone/height.jpg",
-    "result": "/materials/stone/illustrated.png"
+    "usedColors": 7
   },
   {
     "id": "wood",
@@ -82,6 +76,10 @@
     "simplify": 56,
     "dither": 12,
     "relief": 43,
+    "delight": 20,
+    "grain": 85,
+    "grainAxis": "auto",
+    "grout": 50,
     "palette": [
       "#352b25",
       "#54402f",
@@ -105,20 +103,20 @@
       "md5": "f2b4a70fed329c13850917c5f2d1498c",
       "height_md5": "2f0f2f5a74a0057b40ab33cd93704e23"
     },
-    "usedColors": 8,
-    "original": "/materials/wood/original.jpg",
-    "heightMap": "/materials/wood/height.jpg",
-    "result": "/materials/wood/illustrated.png"
+    "usedColors": 8
   },
   {
     "id": "tile",
     "name": "Azulejo floral",
     "category": "Cerâmica",
     "profile": "tile",
-    "size": 256,
+    "size": 128,
+    "zoom": 4,
     "simplify": 62,
     "dither": 10,
     "relief": 24,
+    "calm": 50,
+    "grout": 70,
     "palette": [
       "#172c4c",
       "#294675",
@@ -142,10 +140,7 @@
       "height_md5": "de4413218a5c25d43041ea3d25c413b1",
       "note": "Material procedural CC0. Mapa de altura convertido para JPEG."
     },
-    "usedColors": 8,
-    "original": "/materials/tile/original.jpg",
-    "heightMap": "/materials/tile/height.jpg",
-    "result": "/materials/tile/illustrated.png"
+    "usedColors": 7
   },
   {
     "id": "metal",
@@ -156,6 +151,8 @@
     "simplify": 76,
     "dither": 17,
     "relief": 33,
+    "calm": 50,
+    "grout": 20,
     "palette": [
       "#2d4744",
       "#496d67",
@@ -179,10 +176,7 @@
       "md5": "91832efd8e5896387e2af18a5b49b895",
       "height_md5": "c964c20800ad58f41d5db7a1aebf25e9"
     },
-    "usedColors": 8,
-    "original": "/materials/metal/original.jpg",
-    "heightMap": "/materials/metal/height.jpg",
-    "result": "/materials/metal/illustrated.png"
+    "usedColors": 8
   },
   {
     "id": "plaster",
@@ -193,6 +187,9 @@
     "simplify": 84,
     "dither": 12,
     "relief": 27,
+    "delight": 20,
+    "calm": 55,
+    "grout": 25,
     "palette": [
       "#484238",
       "#645647",
@@ -216,9 +213,6 @@
       "md5": "31aab3a5bf3859361cd423e15b9735bc",
       "height_md5": "efc7f12993448d4cfc3f9dc73f7d9bbf"
     },
-    "usedColors": 7,
-    "original": "/materials/plaster/original.jpg",
-    "heightMap": "/materials/plaster/height.jpg",
-    "result": "/materials/plaster/illustrated.png"
+    "usedColors": 8
   }
 ]

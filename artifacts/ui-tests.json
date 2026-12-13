@@ -1,16 +1,19 @@
 {
-  "passed": 11,
+  "passed": 14,
   "tests": [
-    "Six real materials switch original, output, and preset",
+    "Six real materials switch original, verified output, and every preset parameter",
     "Comparison divider works with pointer and keyboard",
     "Mosaic, isolated result, expanded view, and Escape",
     "All live parameters render a real 128px output using the edited palette",
-    "Complete download contains matching PNGs, GPL, recipe, and source",
+    "Complete download contains matching PNGs, GPL, source, and a recipe with crop, delight, dead zone, grain, and joints",
     "Settings persist and reset restores the tested preset",
-    "Library search, category filters, original images, and all source credits",
-    "Annotated pipeline, material anatomy, test report, and runnable script",
+    "Crop picker, cropped comparison, and the 2x2 tile preset exported bit for bit",
+    "Library search, category filters, original images, source credits, and the collection download",
+    "Annotated pipeline, material anatomy, test report, and a runnable script identical to the repository",
     "Upload validation, real photo processing, persistent material, and optional matched borders",
+    "Materials and recipes stored by version 2.0 still open: neutral new stages, tuned presets keep the user changes",
     "No horizontal overflow at five desktop, tablet, and mobile widths",
+    "Standalone index.html opened from disk shows every image and renders locally",
     "No browser runtime or console errors"
   ],
   "errors": []

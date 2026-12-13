@@ -1,11 +1,11 @@
 @import "tailwindcss";
 
-@font-face{font-family:Space Grotesk;src:url('/fonts/space-grotesk-400.ttf') format('truetype');font-weight:400;font-display:swap}
-@font-face{font-family:Space Grotesk;src:url('/fonts/space-grotesk-500.ttf') format('truetype');font-weight:500;font-display:swap}
-@font-face{font-family:Space Grotesk;src:url('/fonts/space-grotesk-600.ttf') format('truetype');font-weight:600;font-display:swap}
-@font-face{font-family:Space Grotesk;src:url('/fonts/space-grotesk-700.ttf') format('truetype');font-weight:700;font-display:swap}
-@font-face{font-family:IBM Plex Mono;src:url('/fonts/ibm-plex-mono-400.ttf') format('truetype');font-weight:400;font-display:swap}
-@font-face{font-family:IBM Plex Mono;src:url('/fonts/ibm-plex-mono-500.ttf') format('truetype');font-weight:500;font-display:swap}
+@font-face{font-family:Space Grotesk;src:url('./assets/fonts/space-grotesk-400.woff2') format('woff2');font-weight:400;font-display:swap}
+@font-face{font-family:Space Grotesk;src:url('./assets/fonts/space-grotesk-500.woff2') format('woff2');font-weight:500;font-display:swap}
+@font-face{font-family:Space Grotesk;src:url('./assets/fonts/space-grotesk-600.woff2') format('woff2');font-weight:600;font-display:swap}
+@font-face{font-family:Space Grotesk;src:url('./assets/fonts/space-grotesk-700.woff2') format('woff2');font-weight:700;font-display:swap}
+@font-face{font-family:IBM Plex Mono;src:url('./assets/fonts/ibm-plex-mono-400.woff2') format('woff2');font-weight:400;font-display:swap}
+@font-face{font-family:IBM Plex Mono;src:url('./assets/fonts/ibm-plex-mono-500.woff2') format('woff2');font-weight:500;font-display:swap}
 
 :root{font-family:'Space Grotesk',Arial,sans-serif;color:#edf0e9;background:#10120f;font-synthesis:none;text-rendering:optimizeLegibility;-webkit-font-smoothing:antialiased;--bg:#10120f;--panel:#1b1d19;--line:#363a32;--text:#edf0e9;--muted:#9b9f94;--faint:#777e70;--lime:#bced75;--mono:'IBM Plex Mono',monospace;--gutter:clamp(23px,3.7vw,68px);color-scheme:dark}
 *{box-sizing:border-box}body{margin:0;min-width:320px}button,a,input,select{font:inherit}button,a,select,input[type=range],input[type=color],summary{touch-action:manipulation}button,a{ -webkit-tap-highlight-color:transparent}button{cursor:pointer}button:disabled{cursor:wait;opacity:.55}a{color:inherit;text-decoration:none}button{color:inherit}h1,h2,h3,p,figure{margin:0}button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible,[role=slider]:focus-visible{outline:2px solid var(--lime);outline-offset:4px}svg{flex-shrink:0;stroke-width:1.65}::selection{background:#bced75;color:#18230f}button,input,a,select{outline-offset:3px}input,select{min-width:0}select option{background:#20231d;color:var(--text)}
@@ -32,3 +32,39 @@
 .workbench{scroll-margin-top:14px}.thumb-brick img,.thumb-stone img{transform:scale(1.45)}.material-card:hover .thumb-brick img,.material-card:hover .thumb-stone img{transform:scale(1.5)}.thumb-tile img{transform:scale(2.25)}.material-card:hover .thumb-tile img{transform:scale(2.3)}.large-card .thumb img{transform:scale(1)}.large-card:hover .thumb img{transform:scale(1.025)}
 @media(min-width:901px){.panel-bar h2{font-size:14px}.resolution-row,.field-heading{font-size:12.5px}.view-tabs button{font-size:11px}.stage-label{font-size:9.5px}.preview-meta{font-size:10.5px}.export-button{font-size:13px}.material-caption h3{font-size:14.5px}.collection-footnote{font-size:9.5px}.view-library{font-size:12px}}
 @media(max-width:360px){:root{--gutter:13px}.brand{font-size:21px;gap:6px}.brand svg{width:24px;height:24px}.main-nav{gap:11px}.main-nav a{font-size:10.5px}.collection-heading{gap:5px}.section-heading{gap:5px}.section-heading h2{font-size:16px}.inspector-body{gap:12px}.page-intro h1{font-size:31px}}
+
+/* TexelLab 2.1: the inspector is grouped into input, shapes and finish. */
+.workbench{grid-template-columns:minmax(0,1fr) clamp(304px,24vw,368px)}
+.inspector-body{justify-content:flex-start;gap:14px}
+.inspector-section{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:11px 16px;align-items:end}
+.section-label{grid-column:1/-1;display:flex;align-items:center;gap:9px;margin:0;font:500 9px/1.4 var(--mono);letter-spacing:1.6px;text-transform:uppercase;color:#8e9785}
+.section-label:after{content:'';flex:1;height:1px;background:#32372c}
+.field-stack{display:flex;flex-direction:column;gap:5px;min-width:0;font-size:12px;line-height:17px;color:#d9dfd2}
+.field-stack .select-wrap{width:100%}
+.field-row{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:12px;line-height:17px;color:#d9dfd2}
+.field-row .segmented{flex:0 1 150px}
+.segmented{display:flex;gap:1px;padding:2px;background:#151712;border:1px solid #32372c;border-radius:4px}
+.segmented button{flex:1;display:inline-flex;align-items:center;justify-content:center;gap:5px;min-height:25px;padding:0 5px;border:0;border-radius:3px;background:transparent;color:#9ea595;font:500 10.5px/1 var(--mono);transition:color .15s,background .15s}
+.segmented button:hover{color:var(--text)}
+.segmented button[aria-pressed=true]{background:#33392c;color:#d8ecc2;box-shadow:inset 0 0 0 1px #414a37}
+.check-field{display:flex;align-items:center;gap:8px;min-height:29px;font-size:12px;line-height:17px;color:#d9dfd2;cursor:pointer}
+.check-field input{accent-color:var(--lime);width:13px;height:13px;margin:0;flex-shrink:0}
+.crop-field{grid-column:1/-1;display:grid;grid-template-columns:78px minmax(0,1fr);gap:12px;align-items:center;padding:8px;background:#171a14;border:1px solid #30352a;border-radius:5px}
+.crop-map{position:relative;aspect-ratio:1;overflow:hidden;border-radius:3px;background:#252820;cursor:grab;touch-action:none;user-select:none}
+.crop-map:active{cursor:grabbing}
+.crop-map:focus-visible{outline:2px solid var(--lime);outline-offset:2px}
+.crop-map img{display:block;width:100%;height:100%;object-fit:cover;pointer-events:none}
+.crop-window{position:absolute;border:1px solid #d4f99c;box-shadow:0 0 0 200px #10120fa8;pointer-events:none}
+.crop-copy{min-width:0;font-size:11px;line-height:1.5;color:#a2ad97}
+.crop-copy strong{display:block;margin-bottom:2px;font:500 9.5px/1.5 var(--mono);letter-spacing:.7px;color:#d3f696}
+.crop-copy button{display:flex;align-items:center;gap:5px;margin-top:4px;padding:2px 0;border:0;background:none;color:#b6bcae;font-size:11px;transition:color .15s}
+.crop-copy button:hover:not(:disabled){color:var(--lime)}
+.crop-copy button:disabled{cursor:default;opacity:.4}
+.inspector-body .palette-field{padding-top:12px;border-top:1px solid #353b2d}
+.meta-zoom{padding-left:9px;border-left:1px solid #42483a;color:#c3d5af}
+@media(min-width:901px){.field-stack,.field-row,.check-field{font-size:12.5px}}
+@media(max-width:1150px){.workbench{grid-template-columns:minmax(0,1fr) 292px}.inspector-section{gap:10px 12px}}
+@media(max-width:900px){.workbench{grid-template-columns:minmax(0,1fr) 252px}.inspector-section{grid-template-columns:minmax(0,1fr)}.field-row .segmented{flex-basis:120px}}
+@media(max-width:680px){.workbench{grid-template-columns:minmax(0,1fr)}.inspector-body{display:flex;align-items:stretch;gap:15px;padding:16px}.inspector-section{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px 18px}.inspector-body .export-button{margin-top:0}}
+@media(max-width:460px){.inspector-body{padding:13px}.field-stack,.field-row,.check-field{font-size:11px}.crop-field{grid-template-columns:70px minmax(0,1fr)}.meta-zoom{display:none}}
+.thumb-tile img{object-position:50% 0}
