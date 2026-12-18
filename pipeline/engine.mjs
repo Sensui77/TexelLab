@@ -258,9 +258,10 @@ function periodicNoise(n, seed) {
   };
 }
 
-function charcoalMask(n, flow) {
+function charcoalMask(n, flow, painting = false) {
   const hairs = periodicNoise(n, 0x2d89), tufts = periodicNoise(n / 2, 0x7c15);
   const radius = Math.max(3, Math.round(n / 48)), scale = 1 / Math.sqrt(2 * radius + 1);
+  const tooth = painting ? 0.08 : 0.24;
   return (x, y, i) => {
     const dx = flow.tx[i], dy = flow.ty[i];
     let thin = 0, broad = 0;
@@ -270,7 +271,7 @@ function charcoalMask(n, flow) {
       thin += hairs(x + dx * k, y + dy * k);
       broad += tufts(x * 0.5 + dx * k, y * 0.5 + dy * k);
     }
-    const grain = (0.84 * thin + 0.46 * broad) * scale + 0.24 * hairs(x + 31, y + 17);
+    const grain = (0.84 * thin + 0.46 * broad) * scale + tooth * hairs(x + 31, y + 17);
     return smoothstep(-0.5, 0.5, grain);
   };
 }
@@ -498,9 +499,39 @@ function reinforceJoints(band, groups, n, tops, strength) {
   return mark;
 }
 
+// Detects a continuous web spanning the tile in both axes (e.g. raised mortar enclosing recessed stones).
+function hasWeb(fg, n) {
+  const total = n * n, mask = n - 1, minWeb = total * 0.12;
+  const seen = new Int32Array(total), xPos = new Int16Array(total), yPos = new Int16Array(total);
+  const queue = new Int32Array(total);
+  const dx = [-1, 1, 0, 0], dy = [0, 0, -1, 1];
+  const at = (x, y) => (y & mask) * n + (x & mask);
+  for (let start = 0; start < total; start++) {
+    if (!fg[start] || seen[start]) continue;
+    const id = start + 1;
+    let size = 1, wrapX = false, wrapY = false;
+    seen[start] = id; queue[0] = start; xPos[start] = 0; yPos[start] = 0;
+    for (let head = 0; head < size; head++) {
+      const i = queue[head], x = i & mask, y = (i - x) / n, u = xPos[i], v = yPos[i];
+      for (let k = 0; k < 4; k++) {
+        const q = at(x + dx[k], y + dy[k]);
+        if (!fg[q]) continue;
+        if (!seen[q]) {
+          seen[q] = id; queue[size++] = q; xPos[q] = u + dx[k]; yPos[q] = v + dy[k];
+        } else if (seen[q] === id) {
+          if (xPos[q] !== u + dx[k]) wrapX = true;
+          if (yPos[q] !== v + dy[k]) wrapY = true;
+        }
+      }
+    }
+    if (wrapX && wrapY && size >= minWeb) return true;
+  }
+  return false;
+}
+
 // Paint on the continuous tone of each sub-ramp. Keep a separate, unpainted guide:
 // neither dither nor a brush mark should be detected as a new block or contour.
-function paintGuide(L, height, mapped, profile, lo, span, hlo, hspan) {
+function paintGuide(L, height, mapped, profile, lo, span, hlo, hspan, n) {
   // Sparse joints may be outside both percentiles. A constant channel has no structure.
   function normalize(p, low, width) {
     if (width < 0.001) {
@@ -510,16 +541,22 @@ function paintGuide(L, height, mapped, profile, lo, span, hlo, hspan) {
     }
     return width < 0.001 ? null : p.map(v => clamp((v - low) / width));
   }
-  const light = normalize(L, lo, span), depth = mapped && normalize(height, hlo, hspan);
+  const light = normalize(L, lo, span);
+  const flatHeight = mapped && hspan < 0.04;
+  const depth = mapped && !flatHeight && normalize(height, hlo, hspan);
   if (!depth) return light || new Float32Array(L.length);
   if (!light || profile === 'brick' || profile === 'wood' || profile === 'tile') return depth;
 
-  // Some scans encode the recesses of stone as white rather than black.
+  // Some scans encode the recesses of stone as white rather than black (forming a raised mortar web).
+  const local = blur(depth, n, Math.max(3, Math.round(n / 24)));
+  const fgPos = new Uint8Array(depth.length), fgNeg = new Uint8Array(depth.length);
   let sumL = 0, sumH = 0, product = 0;
   for (let i = 0; i < L.length; i++) {
     sumL += light[i]; sumH += depth[i]; product += light[i] * depth[i];
+    if (depth[i] >= local[i] - 0.075) fgPos[i] = 1;
+    if (depth[i] <= local[i] + 0.075) fgNeg[i] = 1;
   }
-  const inverted = profile === 'stone' && product < sumL * sumH / L.length;
+  const inverted = (hasWeb(fgPos, n) && !hasWeb(fgNeg, n)) || (profile === 'stone' && product < sumL * sumH / L.length);
   const weight = profile === 'stone' ? 0.65 : 0.32;
   for (let i = 0; i < L.length; i++) depth[i] = (1 - weight) * light[i] + weight * (inverted ? 1 - depth[i] : depth[i]);
   return depth;
@@ -543,31 +580,57 @@ function brightMortar(guide, n) {
 
 // Flood the faces between recesses, across tile boundaries. Unwrapped coordinates
 // give each piece its own center, even when half of it is on the opposite edge.
-function shadeBlocks({ n, guide, band, groups, tops, joints }, strength, profile, mapped) {
+function shadeBlocks(surface, strength, profile, hasElevation, hspan) {
+  const { n, guide, band, groups, tops, joints } = surface;
   const total = n * n, mask = n - 1;
-  const mortar = !mapped && profile === 'brick' && brightMortar(guide, n);
-  if (mortar) for (let i = 0; i < total; i++) guide[i] = 1 - guide[i];
-  const local = blur(guide, n, Math.max(3, Math.round(n / 24)));
-  const label = new Int32Array(total), xPos = new Int16Array(total), yPos = new Int16Array(total);
-  const queue = new Int32Array(total), rim = new Int32Array(total), distance = new Uint16Array(total);
+  const flatHeight = hasElevation && hspan < 0.04;
   const dx = [-1, 1, 0, 0], dy = [0, 0, -1, 1];
   const at = (x, y) => (y & mask) * n + (x & mask);
-  for (let i = 0; i < total; i++) {
-    if (joints?.[i] === 2) { label[i] = -1; continue; }
-    if (guide[i] < local[i] - 0.075) label[i] = -1;
-    if (mortar) {
-      const face = smoothstep(0.06, 0.37, guide[i]);
-      band[i] += strength * (tops[0] * (0.045 + face * (0.72 - 0.32 * guide[i])) - band[i]);
-    } else if (mapped && profile === 'stone' && groups[i] === 0) {
-      band[i] += strength * 0.58 * (tops[0] * (0.07 + 0.83 * guide[i]) - band[i]);
+  const label = new Int32Array(total), xPos = new Int16Array(total), yPos = new Int16Array(total);
+  const queue = new Int32Array(total), rim = new Int32Array(total), distance = new Uint16Array(total);
+
+  if (flatHeight) {
+    // Nearly flat height maps (e.g. glazed tiles): segment regions by step edges and joints.
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+      const i = y * n + x;
+      if (joints?.[i] === 2) { label[i] = -1; continue; }
+      const v = guide[i];
+      if (v < Math.min(guide[at(x - 1, y)], guide[at(x + 1, y)]) - 0.12 ||
+          v < Math.min(guide[at(x, y - 1)], guide[at(x, y + 1)]) - 0.12) label[i] = -1;
+    }
+  } else {
+    const mortar = !hasElevation && profile === 'brick' && brightMortar(guide, n);
+    if (mortar) for (let i = 0; i < total; i++) guide[i] = 1 - guide[i];
+    const local = blur(guide, n, Math.max(3, Math.round(n / 24)));
+    const fgPos = new Uint8Array(total), fgNeg = new Uint8Array(total);
+    for (let i = 0; i < total; i++) {
+      if (joints?.[i] === 2) continue;
+      if (guide[i] >= local[i] - 0.075) fgPos[i] = 1;
+      if (guide[i] <= local[i] + 0.075) fgNeg[i] = 1;
+    }
+    const invertedWeb = !mortar && hasWeb(fgPos, n) && !hasWeb(fgNeg, n);
+    if (invertedWeb) for (let i = 0; i < total; i++) guide[i] = 1 - guide[i];
+    const fg = invertedWeb ? fgNeg : fgPos;
+    for (let i = 0; i < total; i++) {
+      if (!fg[i]) label[i] = -1;
+      if (mortar) {
+        const face = smoothstep(0.06, 0.37, guide[i]);
+        band[i] += strength * (tops[0] * (0.045 + face * (0.72 - 0.32 * guide[i])) - band[i]);
+      } else if (hasElevation && profile === 'stone' && groups[i] === 0) {
+        band[i] += strength * 0.58 * (tops[0] * (0.07 + 0.83 * guide[i]) - band[i]);
+      }
     }
   }
+
+  const tints = [0];
+  let nextId = 0;
+  const stepLimit = flatHeight ? 0.11 : 0.19;
   for (let start = 0; start < total; start++) {
     if (label[start]) continue;
-    const id = start + 1, group = groups[start];
+    const id = ++nextId, group = groups[start], top = tops[group];
     let size = 1, border = 0, sumX = 0, sumY = 0, mean = 0;
     let x0 = 0, x1 = 0, y0 = 0, y1 = 0, wrapX = false, wrapY = false;
-    label[start] = id; queue[0] = start;
+    label[start] = id; queue[0] = start; xPos[start] = 0; yPos[start] = 0;
     for (let head = 0; head < size; head++) {
       const i = queue[head], x = i & mask, y = (i - x) / n, u = xPos[i], v = yPos[i];
       sumX += u; sumY += v; mean += band[i];
@@ -575,7 +638,8 @@ function shadeBlocks({ n, guide, band, groups, tops, joints }, strength, profile
       let edge = false;
       for (let k = 0; k < 4; k++) {
         const q = at(x + dx[k], y + dy[k]);
-        if (label[q] < 0 || groups[q] !== group || Math.abs(guide[q] - guide[i]) > 0.19) {
+        const stepBreak = Math.abs(guide[q] - guide[i]) > stepLimit || (flatHeight && Math.abs(band[q] - band[i]) > 0.85);
+        if (label[q] < 0 || groups[q] !== group || stepBreak) {
           edge = true; continue;
         }
         if (!label[q]) {
@@ -587,7 +651,10 @@ function shadeBlocks({ n, guide, band, groups, tops, joints }, strength, profile
       }
       if (edge) { rim[border++] = i; distance[i] = 1; }
     }
-    if (!border || (wrapX && wrapY) || size < Math.max(12, total / 2200) || x1 - x0 < 3 || y1 - y0 < 3) continue;
+    if (!border || (wrapX && wrapY) || size < Math.max(12, total / 2200) || x1 - x0 < 3 || y1 - y0 < 3) {
+      for (let k = 0; k < size; k++) label[queue[k]] = -1;
+      continue;
+    }
 
     // Inward wavefront from the actual silhouette, not a grid or a global emboss.
     let radius = 1;
@@ -600,52 +667,100 @@ function shadeBlocks({ n, guide, band, groups, tops, joints }, strength, profile
         }
       }
     }
-    if (radius < 2) continue;
-    const cx = sumX / size, cy = sumY / size, top = tops[group];
+    if (radius < 2) {
+      for (let k = 0; k < size; k++) label[queue[k]] = -1;
+      continue;
+    }
+    const cx = sumX / size, cy = sumY / size;
     const sx = wrapX ? 0 : 2 / (x1 - x0), sy = wrapY ? 0 : 2 / (y1 - y0);
     const depth = q => label[q] === id ? distance[q] : 0;
     const reach = Math.max(1, Math.round(radius * 0.35));
+    const rawMean = mean / size;
     // Leave headroom for both light and shadow on otherwise clipped faces.
-    mean = clamp(mean / size, 0.27 * top, 0.84 * top);
+    mean = clamp(rawMean, 0.27 * top, 0.84 * top);
+    // Deterministic per-block tonal tint (±7%) derived from unwrapped geometry so wrapped pieces stay intact.
+    const bw = wrapX ? 0 : x1 - x0, bh = wrapY ? 0 : y1 - y0;
+    const rx = wrapX ? 0 : Math.round((cx - x0) * 16), ry = wrapY ? 0 : Math.round((cy - y0) * 16);
+    let h = Math.imul(size, 0x9e3779b1) ^ Math.imul(bw, 0x85ebca6b) ^ Math.imul(bh, 0xc2b2ae35) ^
+            Math.imul(rx, 0x27d4eb2f) ^ Math.imul(ry, 0x165667b1) ^ Math.imul(Math.round(rawMean * 64), 0x45d9f3b);
+    h = Math.imul(h ^ (h >>> 16), 0x7feb352d);
+    h = Math.imul(h ^ (h >>> 15), 0x846ca68b);
+    const tint = (((h ^ (h >>> 16)) >>> 0) / 4294967296 - 0.5) * 0.14;
+    tints[id] = tint;
     for (let k = 0; k < size; k++) {
       const i = queue[k], x = i & mask, y = (i - x) / n;
       const nx = depth(at(x + reach, y)) - depth(at(x - reach, y));
       const ny = depth(at(x, y + reach)) - depth(at(x, y - reach));
-      const bevel = (0.56 * nx + 0.83 * ny) / Math.max(reach, Math.sqrt(nx * nx + ny * ny));
+      const norm = Math.max(reach, Math.hypot(nx, ny));
+      const bevel = (0.56 * nx + 0.83 * ny) / norm;
       const slope = 0.58 * (cx - xPos[i]) * sx + 0.82 * (cy - yPos[i]) * sy;
       const edge = 1 - smoothstep(0.04, 0.72, (distance[i] - 0.5) / radius);
-      const light = 0.135 * slope + 0.19 * edge * bevel + 0.035 - 0.064 * edge;
+      const rimBounce = 1 - smoothstep(0.0, 0.36, (distance[i] - 0.5) / radius);
+      const bounce = 0.055 * rimBounce * clamp((-0.28 * nx - 0.96 * ny) / norm);
+      const light = 0.135 * slope + 0.19 * edge * bevel + 0.035 - 0.064 * edge + bounce + tints[id];
       band[i] = clamp(band[i] + strength * (light * top + 0.27 * (mean - band[i])), 0, top);
     }
   }
+  surface.blocks = label;
 }
 
 // Each mark has one pigment pickup, a pair of curved half-paths and a tapered
-// footprint. Lay down the broad masses first, then shorter, drier accents.
-function paintStrokes({ n, guide, band, groups, tops, joints }, source, flow, strength, axis, grain) {
-  const mask = n - 1, scale = Math.max(0.56, n / 256);
+// footprint. Lay down the broad masses in calm areas first, then shorter, drier
+// accents concentrated near edges and high tangent curvature.
+function paintStrokes({ n, guide, band, groups, tops, joints }, source, planes, flow, strength, axis, grain) {
+  const total = band.length, mask = n - 1, scale = Math.max(0.56, n / 256);
   const fiber = axis ? grain / 100 : 0;
   const at = (x, y) => (y & mask) * n + (x & mask);
-  const coverage = new Float32Array(band.length), pigment = new Float32Array(band.length);
-  const touched = new Int32Array(band.length);
+  const [L, A, B] = planes;
+  // Periodic detail map: OKLab/guide edge gradient + sign-invariant tangent curvature (double-angle).
+  const c2 = new Float32Array(total), s2 = new Float32Array(total);
+  for (let i = 0; i < total; i++) {
+    const tx = flow.tx[i], ty = flow.ty[i];
+    c2[i] = tx * tx - ty * ty;
+    s2[i] = 2 * tx * ty;
+  }
+  const rawDetail = new Float32Array(total);
+  for (let y = 0; y < n; y++) {
+    const r = y * n, rm = ((y - 1) & mask) * n, rp = ((y + 1) & mask) * n;
+    for (let x = 0; x < n; x++) {
+      const i = r + x, xm = (x - 1) & mask, xp = (x + 1) & mask;
+      const dlx = L[r + xp] - L[r + xm], dly = L[rp + x] - L[rm + x];
+      const dax = A[r + xp] - A[r + xm], day = A[rp + x] - A[rm + x];
+      const dbx = B[r + xp] - B[r + xm], dby = B[rp + x] - B[rm + x];
+      const okGrad = Math.sqrt(dlx * dlx + dly * dly + 2 * (dax * dax + day * day + dbx * dbx + dby * dby));
+      const gGrad = Math.hypot(guide[r + xp] - guide[r + xm], guide[rp + x] - guide[rm + x]);
+      const dc2x = c2[r + xp] - c2[r + xm], dc2y = c2[rp + x] - c2[rm + x];
+      const ds2x = s2[r + xp] - s2[r + xm], ds2y = s2[rp + x] - s2[rm + x];
+      const curv = 0.5 * Math.sqrt(dc2x * dc2x + dc2y * dc2y + ds2x * ds2x + ds2y * ds2y) * flow.coherence[i];
+      rawDetail[i] = clamp(smoothstep(0.03, 0.24, Math.max(okGrad * 1.4, gGrad * 0.85)) * 0.72 + smoothstep(0.08, 0.55, curv) * 0.45);
+    }
+  }
+  const detail = blur(rawDetail, n, Math.max(1, Math.round(n / 96)));
+
+  const coverage = new Float32Array(total), pigment = new Float32Array(total);
+  const touched = new Int32Array(total);
   const drift = periodicNoise(8, 0x578d);
   let seed = 0x2c9277b5;
   const random = () => {
     seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5;
     return (seed >>> 0) / 4294967296;
   };
+  const minTip = 0.45 * scale;
   for (const fine of [false, true]) {
     const cells = Math.round(n / (scale * (fine ? 4.7 : 6.5)));
     for (let cell = 0; cell < cells * cells; cell++) {
       const x0 = Math.floor((cell % cells + random()) * n / cells);
       const y0 = Math.floor((Math.floor(cell / cells) + random()) * n / cells);
       const i = at(x0, y0), top = tops[groups[i]], base = source[i];
-      const radius = scale * (fine ? 1.05 : 2.65) * (0.7 + random() * 0.6) * (1 - 0.36 * fiber);
-      const length = scale * (fine ? 5.6 : 10.5) * (0.7 + random() * 0.65) * (1 + 0.7 * fiber);
+      const rRad = random(), rLen = random();
       const tilt = random() - 0.5, bend = (random() - 0.5) * 0.09;
       const load = (random() - 0.48) * (fine ? 3.5 : 2.5) * Math.min(1, top / 6);
-      const dry = random(), slant = random() - 0.5;
+      const dry = random(), slant = random() - 0.5, gate = random();
       if (joints?.[i] === 2) continue;
+      if (!fine && detail[i] > 0.46 + 0.18 * gate) continue;
+      if (fine && detail[i] < 0.22 + 0.18 * gate) continue;
+      const radius = scale * (fine ? 1.05 : 2.65 * (1.06 - 0.28 * detail[i])) * (0.7 + rRad * 0.6) * (1 - 0.36 * fiber);
+      const length = scale * (fine ? 5.6 : 10.5) * (0.7 + rLen * 0.65) * (1 + 0.7 * fiber);
       let count = 0;
       const freeAngle = -0.38 + drift(x0 * 8 / n, y0 * 8 / n) * 1.45;
       const angle = (axis === 'y' ? Math.PI / 2 : 0) + freeAngle * (1 - fiber);
@@ -661,6 +776,7 @@ function paintStrokes({ n, guide, band, groups, tops, joints }, source, flow, st
         for (let s = 0; s < steps; s++) {
           const px = Math.round(x), py = Math.round(y), p = at(px, py);
           if (groups[p] !== groups[i] || joints?.[p] === 2 || Math.abs(guide[p] - guide[i]) > 0.23 || Math.abs(source[p] - base) > top * 0.28) break;
+          if (!fine && s > 0 && detail[p] > 0.68) break;
           // Resolve the sign ambiguity of the tensor at every step; momentum limits tight turns.
           const dir = flow.tx[p] * tx + flow.ty[p] * ty < 0 ? -1 : 1;
           const follow = (flow.ty[p] * tx - flow.tx[p] * ty) * dir * flow.coherence[p];
@@ -668,7 +784,7 @@ function paintStrokes({ n, guide, band, groups, tops, joints }, source, flow, st
           const norm = 1 / Math.sqrt(1 + steer * steer), nx = (tx - steer * ty) * norm;
           ty = (ty + steer * tx) * norm; tx = nx;
           const t = s / steps, pressure = 1 - smoothstep(side < 0 ? 0.48 : 0.08, 1, t);
-          const width = radius * (0.2 + 0.8 * pressure), extent = Math.ceil(width + 0.6);
+          const width = Math.max(minTip, radius * (0.2 + 0.8 * pressure)), extent = Math.ceil(width + 0.6);
           for (let yy = py - extent; yy <= py + extent; yy++) for (let xx = px - extent; xx <= px + extent; xx++) {
             const u = (xx - x) * tx + (yy - y) * ty, v = ((yy - y) * tx - (xx - x) * ty) * side;
             if (Math.abs(u) > 1.25 || Math.abs(v) > width + 0.45) continue;
@@ -686,29 +802,46 @@ function paintStrokes({ n, guide, band, groups, tops, joints }, source, flow, st
           x += tx; y += ty;
         }
       }
-      // Composite once per stroke, so overlapping dabs do not leave a chain of dots.
-      for (let k = 0; k < count; k++) {
-        const q = touched[k];
-        band[q] += coverage[q] * (pigment[q] - band[q]); coverage[q] = 0;
+      // Composite once per stroke, requiring at least 3 pixels to avoid 1-2 px crumbs.
+      if (count >= 3) {
+        for (let k = 0; k < count; k++) {
+          const q = touched[k];
+          band[q] += coverage[q] * (pigment[q] - band[q]); coverage[q] = 0;
+        }
+      } else {
+        for (let k = 0; k < count; k++) coverage[touched[k]] = 0;
       }
     }
   }
-  for (let i = 0; i < band.length; i++) band[i] = source[i] + strength * (band[i] - source[i]);
+  for (let i = 0; i < total; i++) band[i] = source[i] + strength * (band[i] - source[i]);
 }
 
 // Trace only local maxima across a real edge. Pressure varies more slowly than
 // the tip's sideways wobble; shadow contours and broken lit lips are asymmetric.
-function drawInk({ n, guide, band, groups, tops, joints }, base, strength) {
-  const mask = n - 1, scale = Math.max(0.7, n / 256), radius = Math.ceil(2 * scale);
+function drawInk({ n, guide, band, groups, tops, joints, blocks }, base, strength) {
+  const total = band.length, mask = n - 1, scale = Math.max(0.7, n / 256), radius = Math.ceil(2 * scale);
   const at = (x, y) => (y & mask) * n + (x & mask);
-  const steps = Math.min(n / 2, 64);
+  const steps = Math.min(n / 2, 64), warpFreq = Math.min(n / 4, 16);
   const pressure = periodicNoise(16, 0x34a9), wobble = periodicNoise(steps, 0x457a);
-  const dark = new Float32Array(band.length), gleam = new Float32Array(band.length);
-  const line = new Float32Array(band.length);
+  const warpX = periodicNoise(warpFreq, 0x6a31), warpY = periodicNoise(warpFreq, 0x9b53);
+  const warpAmp = 1.05 * scale;
+  const normBase = new Float32Array(total);
+  for (let i = 0; i < total; i++) normBase[i] = base[i] / tops[groups[i]];
+  const sampleField = (arr, fx, fy) => {
+    const x0 = Math.floor(fx), y0 = Math.floor(fy), tx = fx - x0, ty = fy - y0;
+    const rx0 = x0 & mask, rx1 = (x0 + 1) & mask, ry0 = (y0 & mask) * n, ry1 = ((y0 + 1) & mask) * n;
+    return (arr[ry0 + rx0] * (1 - tx) + arr[ry0 + rx1] * tx) * (1 - ty) +
+           (arr[ry1 + rx0] * (1 - tx) + arr[ry1 + rx1] * tx) * ty;
+  };
+  const dark = new Float32Array(total), gleam = new Float32Array(total);
+  const line = new Float32Array(total);
   for (const [dx, dy] of [[1, 0], [0, 1]]) {
     for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
       const i = y * n + x, q = at(x + dx, y + dy);
-      const step = base[q] / tops[groups[q]] - base[i] / tops[groups[i]], h = guide[q] - guide[i];
+      const wx = warpAmp * warpX(x * warpFreq / n, y * warpFreq / n);
+      const wy = warpAmp * warpY(x * warpFreq / n, y * warpFreq / n);
+      const step = sampleField(normBase, x + dx + wx, y + dy + wy) - sampleField(normBase, x + wx, y + wy);
+      const h = sampleField(guide, x + dx + wx, y + dy + wy) - sampleField(guide, x + wx, y + wy);
       line[i] = groups[i] !== groups[q] ? (h >= 0 ? 0.45 : -0.45) : Math.abs(step) > Math.abs(h) ? step : h;
     }
     for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
@@ -727,9 +860,64 @@ function drawInk({ n, guide, band, groups, tops, joints }, base, strength) {
       }
     }
   }
-  for (let i = 0; i < band.length; i++) if (joints?.[i] !== 2) {
+  // Reinforce 2-3 block junctions from shadeBlocks labels without touching guide.
+  if (blocks) {
+    const jr = Math.max(2, Math.round(2 * scale));
+    const junc = new Float32Array(total);
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+      const i = y * n + x;
+      let id1 = 0, id2 = 0, id3 = 0;
+      for (let oy = -jr; oy <= jr && !id3; oy++) for (let ox = -jr; ox <= jr; ox++) {
+        const b = blocks[at(x + ox, y + oy)];
+        if (b <= 0 || b === id1 || b === id2) continue;
+        if (!id1) id1 = b;
+        else if (!id2) id2 = b;
+        else { id3 = b; break; }
+      }
+      if (!id2) continue;
+      const press = 0.72 + 0.28 * smoothstep(-0.35, 0.35, pressure(x * 16 / n, y * 16 / n));
+      if (id3) {
+        if (blocks[i] <= 0) junc[i] = Math.max(dark[i] + 0.32 * press, 0.58 * press);
+        else if (dark[i] > 0.06) junc[i] = Math.min(1, dark[i] + 0.24 * press);
+      } else if (dark[i] > 0.06 || (blocks[i] <= 0 && dark[i] > 0.02)) {
+        junc[i] = Math.min(1, dark[i] + (blocks[i] <= 0 ? 0.18 : 0.14) * press);
+      }
+    }
+    for (let i = 0; i < total; i++) if (junc[i] > dark[i]) dark[i] = junc[i];
+  }
+  // Minimum continuity: drop isolated 1x1 dots in gleam and weak dark marks before applying to band.
+  const dark0 = dark.slice(), gleam0 = gleam.slice();
+  const strongLink = new Uint8Array(total);
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    const i = y * n + x;
+    if (gleam0[i] > 0) {
+      let linked = false;
+      for (let oy = -1; oy <= 1 && !linked; oy++) for (let ox = -1; ox <= 1; ox++) {
+        if ((ox || oy) && gleam0[at(x + ox, y + oy)] > 0.04) { linked = true; break; }
+      }
+      if (!linked) gleam[i] = 0;
+    }
+    if (dark0[i] > 0) {
+      let linked = false, strong = false;
+      for (let oy = -1; oy <= 1; oy++) for (let ox = -1; ox <= 1; ox++) {
+        if (!ox && !oy) continue;
+        const q = at(x + ox, y + oy);
+        if (dark0[q] > 0.06 || joints?.[q] === 2) linked = true;
+        if (dark0[q] >= 0.35 || joints?.[q] === 2) strong = true;
+      }
+      if (!linked && dark0[i] < 0.75) dark[i] = 0;
+      else if (strong) strongLink[i] = 1;
+    }
+  }
+  for (let i = 0; i < total; i++) if (joints?.[i] !== 2) {
     const top = tops[groups[i]];
-    band[i] = clamp(band[i] + strength * top * (0.24 * gleam[i] - 0.34 * dark[i]), 0, top);
+    let next = clamp(band[i] + strength * top * (0.24 * gleam[i] - 0.34 * dark[i]), 0, top);
+    // Lock continuous strong dark ink strokes to an integer tone and protect them from clean/dither.
+    if (strongLink[i] && dark[i] >= 0.55 && strength * dark[i] >= 0.35 && dark[i] > gleam[i]) {
+      next = Math.round(next);
+      if (joints) joints[i] = 2;
+    }
+    band[i] = next;
   }
 }
 
@@ -801,7 +989,7 @@ export function stylize(rgba, heightRgba, input) {
   const [lo, span] = range(toneGuide || L);
   const height = elevation ? down2(elevation, n) : L.slice();
   const [hlo, hspan] = range(height, 0.035, 0.965);
-  const guide = painting ? paintGuide(L, height, Boolean(elevation), profile, lo, span, hlo, hspan) : null;
+  const guide = painting ? paintGuide(L, height, Boolean(elevation), profile, lo, span, hlo, hspan, n) : null;
   const shadow = ao > 0 ? ambientOcclusion(height, n, hspan) : null;
   for (let i = 0; i < total; i++) height[i] = clamp((height[i] - hlo) / hspan);
   const form = blur(height, n, 1), macro = blur(form, n, Math.max(2, Math.round(n / 64)));
@@ -854,30 +1042,98 @@ export function stylize(rgba, heightRgba, input) {
     }
   }
   if (painting) {
-    const surface = { n, guide, band, groups, tops, joints };
-    if (recipe.volume > 0) shadeBlocks(surface, recipe.volume / 100, profile, Boolean(elevation));
+    if (recipe.ink > 0 && !joints) joints = new Uint8Array(total);
+    const surface = { n, guide, band, groups, tops, joints, blocks: null };
+    if (recipe.volume > 0) shadeBlocks(surface, recipe.volume / 100, profile, Boolean(elevation), hspan);
     const base = recipe.strokes > 0 ? band.slice() : band;
-    if (recipe.strokes > 0) paintStrokes(surface, base, flow, recipe.strokes / 100, axis, grain);
+    if (recipe.strokes > 0) paintStrokes(surface, base, planes, flow, recipe.strokes / 100, axis, grain);
     if (recipe.ink > 0) drawInk(surface, base, recipe.ink / 100);
     for (let i = 0; i < total; i++) indices[i] = groups[i] + Math.round(band[i]);
   }
   // Clean isolated clusters before dithering, never erase the intentional hatch.
   const clean = indices.slice();
-  const bristles = charcoal ? charcoalMask(n, flow) : null;
+  const bristles = charcoal ? charcoalMask(n, flow, painting) : null;
   for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
     const i = y * n + x, counts = new Uint8Array(palette.length);
     for (let j = -1; j <= 1; j++) for (let k = -1; k <= 1; k++) if (j || k)
       counts[indices[((y + j + n) % n) * n + (x + k + n) % n]]++;
     if (counts[indices[i]] <= 1 && joints?.[i] !== 2) {
-      let winner = indices[i];
-      for (let k = 0; k < counts.length; k++) if (counts[k] > counts[winner]) winner = k;
-      if (counts[winner] >= 4 && (!painting || (winner >= groups[i] && winner <= groups[i] + tops[groups[i]]))) clean[i] = winner;
+      if (!painting) {
+        let winner = indices[i];
+        for (let k = 0; k < counts.length; k++) if (counts[k] > counts[winner]) winner = k;
+        if (counts[winner] >= 4) clean[i] = winner;
+      } else {
+        // Count non-joint neighbors in the same sub-ramp so a 1px grout/ink line never bleeds onto a face.
+        const face = new Uint8Array(palette.length);
+        const loIdx = groups[i], hiIdx = loIdx + tops[loIdx];
+        for (let j = -1; j <= 1; j++) for (let k = -1; k <= 1; k++) if (j || k) {
+          const q = ((y + j + n) % n) * n + (x + k + n) % n;
+          if (joints?.[q] !== 2 && indices[q] >= loIdx && indices[q] <= hiIdx) face[indices[q]]++;
+        }
+        let winner = indices[i], bestCount = 0;
+        for (let k = loIdx; k <= hiIdx; k++) {
+          if (face[k] > bestCount || (face[k] === bestCount && bestCount > 0 && Math.abs(k - indices[i]) < Math.abs(winner - indices[i]))) {
+            bestCount = face[k]; winner = k;
+          }
+        }
+        if (counts[indices[i]] === 0) {
+          if (bestCount >= 3) {
+            clean[i] = winner;
+          } else if (bestCount > 0) {
+            let closest = indices[i], bestDist = Infinity;
+            for (let k = loIdx; k <= hiIdx; k++) if (face[k] > 0) {
+              const d = Math.abs(k - indices[i]);
+              if (d < bestDist || (d === bestDist && face[k] > face[closest])) { bestDist = d; closest = k; }
+            }
+            clean[i] = closest;
+          }
+        } else if (bestCount >= 4) {
+          clean[i] = winner;
+        }
+      }
     }
-    const v = band[i], part = v - Math.floor(v), width = dither / 100 * 0.48;
-    if (clean[i] === indices[i] && width > 0 && Math.abs(part - 0.5) < width) {
-      let threshold = (bayer[(y % 4) * 4 + x % 4] + 0.5) / 16;
-      if (bristles) threshold += (bristles(x, y, i) - threshold) * (brush / 100);
-      clean[i] = groups[i] + Math.floor(v) + Number((part - 0.5 + width) / (2 * width) > threshold);
+  }
+  // When painting, sweep any 1px pure orphan exposed by the first pre-dither pass before applying dithering.
+  if (painting) {
+    const pre = clean.slice();
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+      const i = y * n + x;
+      if (joints?.[i] === 2) continue;
+      let same = 0;
+      const face = new Uint8Array(palette.length);
+      const loIdx = groups[i], hiIdx = loIdx + tops[loIdx];
+      for (let j = -1; j <= 1; j++) for (let k = -1; k <= 1; k++) if (j || k) {
+        const q = ((y + j + n) % n) * n + (x + k + n) % n;
+        if (pre[q] === pre[i]) same++;
+        if (joints?.[q] !== 2 && pre[q] >= loIdx && pre[q] <= hiIdx) face[pre[q]]++;
+      }
+      if (same > 0) continue;
+      let winner = pre[i], bestCount = 0;
+      for (let k = loIdx; k <= hiIdx; k++) {
+        if (face[k] > bestCount || (face[k] === bestCount && bestCount > 0 && Math.abs(k - pre[i]) < Math.abs(winner - pre[i]))) {
+          bestCount = face[k]; winner = k;
+        }
+      }
+      if (bestCount >= 3) clean[i] = winner;
+      else if (bestCount > 0) {
+        let closest = pre[i], bestDist = Infinity;
+        for (let k = loIdx; k <= hiIdx; k++) if (face[k] > 0) {
+          const d = Math.abs(k - pre[i]);
+          if (d < bestDist || (d === bestDist && face[k] > face[closest])) { bestDist = d; closest = k; }
+        }
+        clean[i] = closest;
+      }
+    }
+  }
+  const width = dither / 100 * 0.48;
+  if (width > 0) {
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+      const i = y * n + x, v = band[i], part = v - Math.floor(v);
+      if (clean[i] === indices[i] && Math.abs(part - 0.5) < width) {
+        let threshold = (bayer[(y % 4) * 4 + x % 4] + 0.5) / 16;
+        if (bristles) threshold += (bristles(x, y, i) - threshold) * (brush / 100);
+        clean[i] = groups[i] + Math.floor(v) + Number((part - 0.5 + width) / (2 * width) > threshold);
+      }
     }
   }
   if (seamless) {

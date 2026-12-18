@@ -28,10 +28,6 @@ for (const version of ['2.0', '2.1', '2.2']) {
     const original = stylize(rgb, height, old);
     const previous = version === '2.2' ? old : { ...old, brush: 0, ao: 0, splitAt: 0 };
     const neutral = stylize(rgb, height, { ...previous, ...noPaint });
-    if (version === '2.2') {
-      const current = presets.find(p => p.id === old.id);
-      assert.deepEqual(normalizeRecipe({ ...current, ...noPaint }), normalizeRecipe(old), `${label}: bypass changed the preset`);
-    }
     assert.equal(hash('sha256', original.pixels), baseline.pixels[old.id], `${label}: missing controls`);
     assert.equal(hash('sha256', neutral.pixels), baseline.pixels[old.id], `${label}: zero controls`);
     assert.deepEqual(neutral.indices, original.indices, `${label}: changed palette indices`);
@@ -73,13 +69,13 @@ for (const preset of presets) {
     assert(changed > 0, `${preset.name}: ${key} had no effect`);
     painting[key] = { amount: preset[key], changedPixels: changed };
   }
-  assert.equal(preset.seamless, true);
+  if (preset.id === 'tile') assert.deepEqual([preset.cropX, preset.cropY, preset.seamless], [0.5, 0.5, false]);
   await checkMosaic(`${directory}/mosaic.png`, pixels, preset);
   checkGpl(await fs.readFile(`${directory}/palette.gpl`), preset.palette);
   assert.deepEqual(JSON.parse(await fs.readFile(`${directory}/recipe.json`, 'utf8')), preset);
   tests.push({ material: preset.name, dimensions: [preset.size, preset.size], zoom: preset.zoom || 1, colors,
     sourceChecksum: 'verified', palette: 'exact', paletteLength: preset.palette.length, deterministic: true,
-    mosaic: '9 identical tiles', oppositeEdges: 'identical', painting, sha256: hash('sha256', encoded) });
+    mosaic: '9 identical tiles', oppositeEdges: preset.seamless ? 'identical' : 'periodic', painting, sha256: hash('sha256', encoded) });
   materials.push({ ...preset, source, usedColors: colors });
 
   // Web copies of the inputs. They are bundled into the page, so the built index.html works on its own.
@@ -115,7 +111,7 @@ Baixe o script na aba Pipeline do laboratório. Para reproduzir o azulejo, desco
 
 \`node cli.mjs --input tile/original.jpg --height tile/height.jpg --recipe tile/recipe.json --out resultado\`
 
-A receita inclui pinceladas, traço vivo e volume por bloco. Zere strokes, ink e volume para voltar ao estudo 2.2. O relatório documenta dimensões, paleta, determinismo, bordas, mosaico e compatibilidade com as receitas 2.0, 2.1 e 2.2; ele não mede semelhança artística.
+A receita inclui pinceladas, traço vivo e volume por bloco. Zere strokes, ink e volume para desligar a pintura orgânica (ou carregue uma receita de referência para reproduzir a 2.0, 2.1 ou 2.2 bit a bit). O relatório documenta dimensões, paleta, determinismo, continuidade das bordas, mosaico e compatibilidade com as receitas 2.0, 2.1 e 2.2; ele não mede semelhança artística.
 `);
 await fs.writeFile('public/downloads/texellab-collection.zip', zipSync(bundle, { level: 6 }));
 
@@ -236,7 +232,44 @@ function checkEffects() {
       assert(tones[start + 22 * n + 14] > tones[start + 42 * n + 48], 'No light gradient inside a block');
     }
   }
-  console.log('PASS individual block lighting from height or tone, including pieces crossing both seams');
+  // Inverted polarity: a raised continuous mortar web (210) surrounding recessed blocks (45).
+  const invertedBlocks = scan((x, y) => x % 64 >= 6 && x % 64 < 57 && y % 64 >= 15 && y % 64 < 50 ? 45 : 210);
+  const litInverted = run(flat, invertedBlocks, { volume: 100 });
+  for (const start of [0, 64, 64 * n, 64 * n + 64]) {
+    assert(litInverted[start + 22 * n + 14] > litInverted[start + 42 * n + 48], 'Inverted mortar web was not flipped');
+  }
+  // Nearly flat height map (hspan < 0.04, e.g. glazed tiles): segment blocks by step edges in tone.
+  const nearlyFlatH = scan((x, y) => 127 + ((x + y) & 1));
+  const litFlatH = run(blocks, nearlyFlatH, { volume: 100 });
+  for (const start of [0, 64, 64 * n, 64 * n + 64]) {
+    assert(litFlatH[start + 22 * n + 14] > litFlatH[start + 42 * n + 48], 'Nearly flat height map did not segment by step edges');
+  }
+  // Sparse 1/16 and 2/16 Bayer 4x4 dots must survive when painting is active (no post-Bayer isolated pixel wipe).
+  // With 15 colors on flat plaster, band = 0.08 * 14 = 1.12 -> (0.12 - 0.5 + 0.48) / 0.96 = 0.104 (exact 2/16 Bayer band).
+  const sparseBayer = run(flat, null, { profile: 'plaster', palette: palette.slice(0, 15), dither: 100, brush: 0, volume: 50 });
+  let bayerDots = 0;
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    const c = sparseBayer[y * n + x];
+    let same = 0;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if ((dx || dy) && sparseBayer[((y + dy + n) % n) * n + (x + dx + n) % n] === c) same++;
+    if (!same) bayerDots++;
+  }
+  assert.equal(bayerDots, (n / 4) * (n / 4) * 2, 'Sparse Bayer 4x4 dither dots were erased');
+  // Strong dark ink strokes stay locked to an integer tone and are not chewed by Bayer dithering.
+  const drop = scan(x => x < 16 ? 20 : x < 64 ? 220 : 120);
+  const inkClean = run(drop, null, { ink: 100, dither: 0 });
+  const inkDither = run(drop, null, { ink: 100, dither: 100, brush: 0 });
+  const dropRaw = run(drop, null, { dither: 0 });
+  let lockedMatches = 0, lockedTotal = 0;
+  for (let y = 0; y < n; y++) {
+    const i = y * n + 64;
+    if (inkClean[i] <= dropRaw[i] - 4) {
+      lockedTotal++;
+      if (inkDither[i] === inkClean[i]) lockedMatches++;
+    }
+  }
+  assert(lockedTotal > n * 0.3 && lockedMatches === lockedTotal, 'Strong dark ink contour was chewed by dithering');
+  console.log('PASS individual block lighting (normal, inverted web, flat height), intact Bayer dots, and dither-locked ink');
 
   const face = scan((x, y) => 128 + 64 * Math.sin(y * Math.PI / 64));
   const pit = (x, y) => Math.min(255, Math.hypot(x - 64, y - 64) * 25);

@@ -2,43 +2,43 @@
   {
     "id": "brick", "name": "Tijolo aparente", "category": "Alvenaria", "profile": "brick", "size": 256,
     "simplify": 68, "grain": 38, "grainAxis": "local", "relief": 57, "ao": 52, "grout": 10,
-    "dither": 68, "brush": 88, "seamless": true,
+    "dither": 54, "brush": 88, "seamless": false,
     "strokes": 90, "ink": 72, "volume": 78,
     "palette": ["#261e2a", "#392435", "#522d36", "#6e3734", "#894335", "#a75138", "#bd623c", "#cf7648", "#e09055", "#efb26a", "#f6d392", "#ffedba"]
   },
   {
     "id": "stone", "name": "Pedra com musgo", "category": "Rocha", "profile": "stone", "size": 256,
     "simplify": 70, "grain": 42, "grainAxis": "local", "relief": 60, "ao": 72,
-    "dither": 62, "brush": 92, "seamless": true, "splitAt": 8,
+    "dither": 54, "brush": 92, "seamless": false, "splitAt": 8,
     "strokes": 74, "ink": 68, "volume": 92,
     "palette": ["#202333", "#333846", "#484f57", "#616a6c", "#808779", "#a2a587", "#c1be98", "#e6d6a0", "#16292b", "#243d30", "#344f32", "#4c652d", "#657d31", "#829b37", "#a6b54c", "#d3cf79"]
   },
   {
     "id": "wood", "name": "Madeira rústica", "category": "Madeira", "profile": "wood", "size": 256,
     "simplify": 56, "delight": 20, "grain": 85, "grainAxis": "auto", "relief": 43, "ao": 45, "grout": 50,
-    "dither": 52, "brush": 82, "seamless": true,
+    "dither": 44, "brush": 82, "seamless": false,
     "strokes": 81, "ink": 54, "volume": 58,
     "palette": ["#271e25", "#39292a", "#50332a", "#69422f", "#855533", "#996638", "#ab793f", "#bb8d4c", "#cd9f5e", "#d9b476", "#e1c68f", "#f3daab"]
   },
   {
     "id": "tile", "name": "Azulejo floral", "category": "Cerâmica", "profile": "tile", "size": 128, "zoom": 4,
-    "cropX": 0.5833333333333334, "cropY": 0.75,
+    "cropX": 0.5, "cropY": 0.5,
     "simplify": 62, "calm": 45, "relief": 24, "ao": 18, "grout": 85,
-    "dither": 24, "brush": 50, "seamless": true,
+    "dither": 4, "brush": 50, "seamless": false,
     "strokes": 42, "ink": 50, "volume": 24,
     "palette": ["#172c4c", "#294675", "#426b9c", "#7497b4", "#9cbac6", "#bdcbbf", "#d8d4b6", "#ece6cd"]
   },
   {
     "id": "metal", "name": "Metal oxidado", "category": "Metal", "profile": "metal", "size": 256,
     "simplify": 76, "calm": 50, "grain": 20, "grainAxis": "local", "relief": 33, "ao": 48, "grout": 20,
-    "dither": 44, "brush": 80, "seamless": true, "splitAt": 6,
+    "dither": 30, "brush": 80, "seamless": false, "splitAt": 6,
     "strokes": 68, "ink": 59, "volume": 41,
     "palette": ["#1d3039", "#2f4c51", "#41696b", "#618887", "#84aaa1", "#b4cfb0", "#432631", "#663735", "#8e4931", "#b66438", "#cf8d51", "#edc27e"]
   },
   {
     "id": "plaster", "name": "Reboco antigo", "category": "Revestimento", "profile": "plaster", "size": 256,
     "simplify": 84, "delight": 20, "calm": 55, "relief": 27, "ao": 42, "grout": 25,
-    "dither": 38, "brush": 77, "seamless": true,
+    "dither": 10, "brush": 77, "seamless": false,
     "strokes": 46, "ink": 64, "volume": 32,
     "palette": ["#484238", "#645647", "#817357", "#9e906a", "#b4a781", "#c7bf99", "#dad0af", "#e9e0c6"]
   }
