@@ -43,17 +43,20 @@ const steps = [
   ['Rampas por material', 'Os percentis 2,5 e 97,5 limitam valores extremos sem forçar um histograma uniforme. Ajuste a quantidade de cores e clique em cada tom para editá-lo. Pedra e musgo, assim como metal e ferrugem, recebem sub-rampas distintas. Ao inserir uma cor, o motor subdivide o maior intervalo sem misturar os dois materiais.', 'Percentis robustos / 8 a 16 cores'],
   ['Relevo seletivo e oclusão', 'Relevo ilumina as quinas voltadas ao canto superior esquerdo. A oclusão ambiental compara a altura suavizada à vizinhança de raio médio e escurece o interior das cavidades. A sombra é difusa e independente do traço de rejunte. Sem mapa de altura, a luminosidade fornece uma aproximação mais suave.', 'Altura ou luminosidade / oclusão ambiental'],
   ['Rejunte e bordas', 'Logo antes da quantização, um vale de até dois pixels de largura vira uma linha contínua de um pixel, em tom inteiro e fora da trama; os pixels vizinhos voltam para a cor da peça. Em seguida, um pixel preso no meio de uma rampa íngreme é encaixado no lado mais próximo. Somem os tons intermediários entre o tijolo ou o ladrilho e o rejunte. Marcas curtas, como a ponta de um triângulo, não são tratadas como rejunte.', 'Linha de 1 px / encaixe de borda'],
+  ['Volume por bloco', 'O motor separa as peças pelos vãos da superfície e mede a distância da borda até o interior de cada uma. A luz vem do alto à esquerda. Cada tijolo ganha uma face iluminada e uma base sombreada, mesmo quando atravessa a emenda do mosaico. Na ausência de mapa de altura, o motor estima os limites pelos tons da foto.', 'Regiões conectadas / luz e chanfro por peça'],
+  ['Pinceladas', 'Primeiro entram pinceladas largas, depois os acentos finos. Cada gesto toma um tom da superfície, segue as curvas locais e afina nas pontas. Carga, curvatura e pressão variam entre pinceladas. O pincel para no rejunte, em desníveis fortes ou na troca de material. Desligue o Dithering para ver apenas as marcas de tinta.', 'Trajetórias curvas / duas escalas / semente fixa'],
+  ['Traço vivo', 'O motor encontra as bordas mais marcadas antes de depositar as pinceladas. A pressão muda ao longo de cada linha, com pequenos desvios da ponta. A tinta pesa mais no lado em sombra. Reflexos descontínuos acentuam a quina iluminada. O traço de um pixel do rejunte permanece protegido.', 'Contraste local / pressão e espessura variáveis'],
   ['Trama e carvão', 'Depois da limpeza de pixels isolados, Dithering define a largura da faixa entre tons vizinhos. Brush Carvão troca gradualmente o padrão regular Bayer por cerdas finas e feixes secos que seguem as bordas. A máscara se repete com a textura e só muda a escolha entre dois tons, sem criar cores intermediárias. Com Dithering em zero, não há trama.', 'Bayer 4×4 / cerdas periódicas em múltiplas escalas'],
   ['Exportação e acabamento', 'Exporte o PNG no tamanho real, o preview nearest 4×, o mosaico 3×3, a rampa GPL e a receita JSON. No Aseprite ou Krita, use uma camada separada para conectar formas, quebrar a repetição e escolher os contornos importantes. O processamento é uma base para ilustração, não um substituto para a direção de arte.', 'PNG + GPL + JSON / retoque opcional'],
 ]
 
 export function PipelinePage({ materials, onReport }: { materials: Material[]; onReport: () => void }) {
-  const [index, setIndex] = useState(0), [open, setOpen] = useState<number | null>(1)
+  const [index, setIndex] = useState(0), [open, setOpen] = useState<number | null>(7)
   const m = materials[index]
   const observations: Record<string, string> = {
-    brick: 'As cerdas seguem as quinas dos tijolos. Compare o carvão em 0% e 100% com o mesmo Dithering para ver a diferença entre a trama regular e a pincelada seca.',
-    stone: 'A rampa reserva oito tons para a pedra e oito para o musgo. A oclusão acentua os vãos sem criar um contorno ao redor de cada mancha.',
-    wood: 'As janelas alongadas no eixo vertical das tábuas transformam as manchas em veios compridos. O rejunte marca cada fresta com uma linha de um pixel.',
+    brick: 'Observe como a luz recomeça no alto de cada tijolo. Desative a pintura orgânica no laboratório para comparar as mesmas quinas com o resultado da 2.2.',
+    stone: 'O motor reconhece a altura invertida deste mapa. A luz modela cada pedra sem misturar seus oito tons aos oito do musgo.',
+    wood: 'A orientação automática alonga as pinceladas no sentido das tábuas. O rejunte marca cada fresta com uma linha de um pixel.',
     tile: 'O recorte 4× reduz um bloco de 2 × 2 ladrilhos para 128 px. A zona morta chapa o esmalte e o rejunte vira uma linha contínua. O pigmento quente é reinterpretado em azul.',
     metal: 'A cromaticidade separa a ferrugem da chapa, e a zona morta reúne cada região em áreas contínuas, sem o pontilhado de camuflagem.',
     plaster: 'A zona morta colapsa o grão na cor dominante da parede. Só os descascados e a viga mantêm seus tons, e um Delight suave evita que uma mancha carimbe o mosaico.',
@@ -61,22 +64,22 @@ export function PipelinePage({ materials, onReport }: { materials: Material[]; o
   const script = (e: MouseEvent) => { e.preventDefault(); downloadPipeline() }
   return <div className="page-content">
     <div className="page-intro"><div><div className="eyebrow"><span className="eyebrow-dashes">//</span>DOCUMENTAÇÃO TÉCNICA</div><h1>Pipeline de ilustração<span className="title-period">.</span></h1>
-      <p>Menos ruído fotográfico. Mais intenção na forma, na cor e no relevo.</p></div><a className="button button-secondary" href="#pipeline" onClick={script}><Code2 size={16} />Baixar o script</a></div>
+      <p>Veja como a fotografia vira uma textura pintada, do recorte à paleta final.</p></div><a className="button button-secondary" href="#pipeline" onClick={script}><Code2 size={16} />Baixar o script</a></div>
     <section className="pipeline-exhibit panel"><div className="panel-bar"><h2><Layers3 size={16} />Anatomia do material</h2>
       <span className="select-wrap"><select aria-label="Material do pipeline" value={index} onChange={e => setIndex(Number(e.target.value))}>{materials.map((v, i) => <option key={v.id} value={i}>{v.name}</option>)}</select><ChevronDown size={13} /></span></div>
       <div className="stages-strip">{[{ url: m.original, title: 'Albedo original', label: 'INPUT' }, { url: m.heightMap!, title: 'Mapa de altura', label: 'ESTRUTURA' }, { url: m.result, title: 'Textura ilustrada', label: 'OUTPUT' }].map((s, i) => <figure key={s.label}><img src={s.url} className={i === 2 ? 'pixelated' : ''} alt={`${m.name}: ${s.title}`} /><figcaption><span>0{i + 1} / {s.label}</span><strong>{s.title}</strong></figcaption></figure>)}</div>
       <p className="material-observation"><span>NOTA DO ESTUDO</span>{observations[m.profile]}</p>
     </section>
     <div className="docs-layout"><section className="steps-section"><div className="section-heading"><h2>Etapas do processo</h2><span className="count-badge">{String(steps.length).padStart(2, '0')}</span></div>
-      <div className="step-list">{steps.map(([title, body, tech], i) => <div key={title} className={`step ${open === i ? 'step-open' : ''}`}><button onClick={() => setOpen(open === i ? null : i)} aria-expanded={open === i} aria-controls={`step-${i}`}><span className="step-no">0{i + 1}</span><strong>{title}</strong><ChevronDown size={16} /></button>
+      <div className="step-list">{steps.map(([title, body, tech], i) => <div key={title} className={`step ${open === i ? 'step-open' : ''}`}><button onClick={() => setOpen(open === i ? null : i)} aria-expanded={open === i} aria-controls={`step-${i}`}><span className="step-no">{String(i + 1).padStart(2, '0')}</span><strong>{title}</strong><ChevronDown size={16} /></button>
         {open === i && <div id={`step-${i}`} className="step-copy"><p>{body}</p><span>{tech}</span></div>}</div>)}</div></section>
       <aside className="technical-notes"><div className="eyebrow"><span className="tiny-dot" />VALIDAÇÃO</div><h2>6 de 6 materiais testados</h2>
-        <p>Dimensões, paleta, bordas, mosaico e determinismo verificados nos arquivos finais. As receitas 2.0 e 2.1 continuam gerando os mesmos pixels.</p>
+        <p>Dimensões, paleta, bordas, mosaico e determinismo verificados nos arquivos finais. As 18 receitas de referência da 2.0, 2.1 e 2.2 continuam gerando os mesmos pixels e PNGs.</p>
         <button className="text-button accent" onClick={onReport}><FileCheck2 size={14} />Ver relatório de testes<ArrowUpRight size={13} /></button>
         <div className="note-rule" /><h3>Uso no Godot</h3><p>Use Nearest e compressão Lossless. Para uma escala pixel-perfect, desative mipmaps e evite aplicar dithering duas vezes.</p>
         <h3>Teste de emenda</h3><p>Filtros periódicos preservam a repetição da origem, mas não corrigem toda fotografia. Um recorte 2× ou 4× só repete sozinho quando contém um número inteiro de peças: inspecione o mosaico antes de levar o tile ao jogo.</p>
       </aside></div>
-    <div className="cli-section"><div className="section-heading"><Code2 size={18} /><h2>Executar localmente</h2></div><p>Descompacte o script, instale o Sharp com <code>npm install sharp</code> e execute no Node.js 20.19 ou superior.</p>
-      <pre><code>{`node cli.mjs --input foto.jpg --preset ${m.id} --out resultado\nnode cli.mjs --input foto.jpg --preset ${m.id} --grain 45 --grain-axis local --dither 65 --brush 90 --ao 55 --colors 16 --seamless --out pintura\nnode cli.mjs --input foto.jpg --preset ${m.id} --zoom 2 --size 128 --calm 60 --grout 50 --out graudo`}</code></pre><div className="cli-bottom"><span><Check size={13} />O mesmo motor usado no laboratório</span><a href="#pipeline" onClick={script}><ArrowDownToLine size={14} />Script e documentação</a></div></div>
+    <div className="cli-section"><div className="section-heading"><Code2 size={18} /><h2>Executar localmente</h2></div><p>Descompacte o script, instale o Sharp com <code>npm install sharp@0.35.6</code> e execute no Node.js 20.19 ou superior.</p>
+      <pre><code>{`node cli.mjs --input foto.jpg --preset ${m.id} --out resultado\nnode cli.mjs --input foto.jpg --preset ${m.id} --strokes ${m.strokes} --ink ${m.ink} --volume ${m.volume} --dither 0 --out pintura\nnode cli.mjs --input foto.jpg --preset ${m.id} --strokes 0 --ink 0 --volume 0 --out base-2.2`}</code></pre><div className="cli-bottom"><span><Check size={13} />O mesmo motor usado no laboratório</span><a href="#pipeline" onClick={script}><ArrowDownToLine size={14} />Script e documentação</a></div></div>
   </div>
 }

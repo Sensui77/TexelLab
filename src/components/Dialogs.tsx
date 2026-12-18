@@ -63,7 +63,7 @@ export function ImportDialog({ presets, onImport, onClose }: { presets: Material
     <label className="form-field">Perfil de material<span className="select-wrap"><select value={preset} onChange={e => setPreset(e.target.value)}>{presets.map(p => <option key={p.id} value={p.id}>{p.category} · {p.name}</option>)}</select><ChevronDown size={14} /></span></label>
     <label className="checkbox-row"><input type="checkbox" checked={delight} onChange={e => setDelight(e.target.checked)} /><span>Compensar iluminação da fotografia</span></label>
     <label className="checkbox-row"><input type="checkbox" checked={seamless} onChange={e => setSeamless(e.target.checked)} /><span>Aproximar bordas para repetição</span></label>
-    <p className="form-hint">Sem mapa de altura, o relevo e a oclusão usam os tons da foto. Ajuste as pinceladas no laboratório e confira as emendas no mosaico.</p>
+    <p className="form-hint">Sem mapa de altura, o motor usa os tons da foto para estimar o volume. Ajuste a pintura no laboratório e confira as emendas no mosaico.</p>
     {error && <p className="error-message" role="alert">{error}</p>}
     <div className="modal-actions"><button className="button button-secondary" onClick={onClose}>Cancelar</button><button className="button button-primary" disabled={!photo || working} onClick={submit}><Upload size={15} />Abrir no laboratório</button></div>
   </Modal>
@@ -71,7 +71,7 @@ export function ImportDialog({ presets, onImport, onClose }: { presets: Material
 
 export function ReportDialog({ materials, onClose }: { materials: Material[]; onClose: () => void }) {
   return <Modal title="Relatório de testes" eyebrow={`VALIDAÇÃO / PIPELINE ${ENGINE_VERSION}`} onClose={onClose}>
-    <p className="modal-description">As seis texturas usam apenas as cores da rampa e se repetem pixel a pixel em outra execução. As 12 receitas de referência das versões 2.0 e 2.1 mantêm os mesmos pixels e PNGs.</p>
+    <p className="modal-description">As seis texturas usam apenas as cores da rampa e se repetem pixel a pixel em outra execução. As 18 receitas de referência das versões 2.0, 2.1 e 2.2 mantêm os mesmos pixels e PNGs.</p>
     <div className="report-table">{materials.map(m => <div key={m.id}><Check size={15} /><span>{m.name}</span><small>{m.size}²{m.zoom && m.zoom > 1 ? ` · recorte ${m.zoom}×` : ''} · {m.usedColors} cores</small></div>)}</div>
     <p className="form-hint">Verificamos os pixels das nove cópias e a igualdade entre as bordas opostas. Em fotos importadas, inspecione também o alinhamento do desenho.</p>
     <a className="button button-primary full-button" href="#relatorio" onClick={e => { e.preventDefault(); downloadReport() }}><FileJson size={16} />Baixar relatório JSON</a>

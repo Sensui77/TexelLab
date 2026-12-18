@@ -1,5 +1,5 @@
 {
-  "engine": "TexelLab 2.2",
+  "engine": "TexelLab 2.3",
   "tests": [
     {
       "material": "Tijolo aparente",
@@ -15,7 +15,21 @@
       "deterministic": true,
       "mosaic": "9 identical tiles",
       "oppositeEdges": "identical",
-      "sha256": "f88e8546cd1632a75f709bfa514ddc0ab0df7d298e6b79932eab39e06c97d4d3"
+      "painting": {
+        "strokes": {
+          "amount": 90,
+          "changedPixels": 27404
+        },
+        "ink": {
+          "amount": 72,
+          "changedPixels": 12394
+        },
+        "volume": {
+          "amount": 78,
+          "changedPixels": 32050
+        }
+      },
+      "sha256": "c5f4fea6e8c4824530556ec481382f3ee5ffdc85a91f1f085b70c617a83bbfd2"
     },
     {
       "material": "Pedra com musgo",
@@ -24,14 +38,28 @@
         256
       ],
       "zoom": 1,
-      "colors": 14,
+      "colors": 15,
       "sourceChecksum": "verified",
       "palette": "exact",
       "paletteLength": 16,
       "deterministic": true,
       "mosaic": "9 identical tiles",
       "oppositeEdges": "identical",
-      "sha256": "5ede84791815ddcd0ec72fa2d9b2b59ac2342fa417f356adb6a59d4bec7556ff"
+      "painting": {
+        "strokes": {
+          "amount": 74,
+          "changedPixels": 24018
+        },
+        "ink": {
+          "amount": 68,
+          "changedPixels": 13545
+        },
+        "volume": {
+          "amount": 92,
+          "changedPixels": 37733
+        }
+      },
+      "sha256": "316d2f390ef9fa3daf68e8a0b2c9d1b1bb2afe3f85a7aba51d0038c21b922f67"
     },
     {
       "material": "Madeira rústica",
@@ -47,7 +75,21 @@
       "deterministic": true,
       "mosaic": "9 identical tiles",
       "oppositeEdges": "identical",
-      "sha256": "b482db8997a739b9fa6afdc212f5a14372c57049ea316e6146a129d1d6368d12"
+      "painting": {
+        "strokes": {
+          "amount": 81,
+          "changedPixels": 29285
+        },
+        "ink": {
+          "amount": 54,
+          "changedPixels": 8918
+        },
+        "volume": {
+          "amount": 58,
+          "changedPixels": 31352
+        }
+      },
+      "sha256": "36b7d1d572bf3aa79f6366a8c53646237816f123a820e9dd780c2b7759a0f08e"
     },
     {
       "material": "Azulejo floral",
@@ -56,14 +98,28 @@
         128
       ],
       "zoom": 4,
-      "colors": 7,
+      "colors": 8,
       "sourceChecksum": "verified",
       "palette": "exact",
       "paletteLength": 8,
       "deterministic": true,
       "mosaic": "9 identical tiles",
       "oppositeEdges": "identical",
-      "sha256": "cf9e13b46c97eed2777703a7426278856b465d30f0ea1aace4bcbaadd3ba8a7c"
+      "painting": {
+        "strokes": {
+          "amount": 42,
+          "changedPixels": 2440
+        },
+        "ink": {
+          "amount": 50,
+          "changedPixels": 1812
+        },
+        "volume": {
+          "amount": 24,
+          "changedPixels": 2678
+        }
+      },
+      "sha256": "e0d0515bdfcf02e31c1dff6973547a465b915098626ea5440bb27069e6edee17"
     },
     {
       "material": "Metal oxidado",
@@ -72,14 +128,28 @@
         256
       ],
       "zoom": 1,
-      "colors": 10,
+      "colors": 12,
       "sourceChecksum": "verified",
       "palette": "exact",
       "paletteLength": 12,
       "deterministic": true,
       "mosaic": "9 identical tiles",
       "oppositeEdges": "identical",
-      "sha256": "635c4f5db5b36b97d2c50bbecc3ade0871c22219dcd8dda99a366ec11d3f0148"
+      "painting": {
+        "strokes": {
+          "amount": 68,
+          "changedPixels": 17675
+        },
+        "ink": {
+          "amount": 59,
+          "changedPixels": 8028
+        },
+        "volume": {
+          "amount": 41,
+          "changedPixels": 10426
+        }
+      },
+      "sha256": "e7308218774b0084466d994dadba3d12170ab94024d91e7ea0d157a46a44ae36"
     },
     {
       "material": "Reboco antigo",
@@ -95,7 +165,21 @@
       "deterministic": true,
       "mosaic": "9 identical tiles",
       "oppositeEdges": "identical",
-      "sha256": "ab61e4b0c58d486edaacca31b67d4756c6ea9496d47a0c3435e9a9f33557ff67"
+      "painting": {
+        "strokes": {
+          "amount": 46,
+          "changedPixels": 14018
+        },
+        "ink": {
+          "amount": 64,
+          "changedPixels": 1842
+        },
+        "volume": {
+          "amount": 32,
+          "changedPixels": 10767
+        }
+      },
+      "sha256": "3f4ecaf39ab8e411b4349b7d0be2b567ca7896f1cbccc7bde2cb7289c25e8d9d"
     }
   ],
   "compatibility": [
@@ -168,6 +252,42 @@
     {
       "material": "Reboco antigo",
       "recipe": "2.1",
+      "pixels": "identical",
+      "png": "identical"
+    },
+    {
+      "material": "Tijolo aparente",
+      "recipe": "2.2",
+      "pixels": "identical",
+      "png": "identical"
+    },
+    {
+      "material": "Pedra com musgo",
+      "recipe": "2.2",
+      "pixels": "identical",
+      "png": "identical"
+    },
+    {
+      "material": "Madeira rústica",
+      "recipe": "2.2",
+      "pixels": "identical",
+      "png": "identical"
+    },
+    {
+      "material": "Azulejo floral",
+      "recipe": "2.2",
+      "pixels": "identical",
+      "png": "identical"
+    },
+    {
+      "material": "Metal oxidado",
+      "recipe": "2.2",
+      "pixels": "identical",
+      "png": "identical"
+    },
+    {
+      "material": "Reboco antigo",
+      "recipe": "2.2",
       "pixels": "identical",
       "png": "identical"
     }

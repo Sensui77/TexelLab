@@ -11,6 +11,9 @@ export interface EngineRecipe {
   dither?: number
   brush?: number
   ao?: number
+  strokes?: number
+  ink?: number
+  volume?: number
   delight?: number | boolean
   calm?: number
   grain?: number
@@ -27,6 +30,7 @@ export interface CropOptions { zoom?: number; cropX?: number; cropY?: number }
 export const ENGINE_VERSION: string
 
 interface NormalizedFields {
+  strokes: number; ink: number; volume: number
   simplify: number; relief: number; dither: number; delight: number; calm: number; grain: number; grout: number
   brush: number; ao: number; splitAt: number; grainAxis: GrainAxis; zoom: 1 | 2 | 4; cropX: number; cropY: number; seamless: boolean
 }

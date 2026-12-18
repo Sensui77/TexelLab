@@ -15,9 +15,10 @@ const hash = (kind, data) => createHash(kind).update(data).digest('hex');
 const presets = JSON.parse(await fs.readFile('pipeline/presets.json', 'utf8'));
 const materials = [], tests = [], compatibility = [], bundle = {};
 const legacy = new Map();
+const noPaint = { strokes: 0, ink: 0, volume: 0 };
 
 // These are fixed references, never regenerated here. A different decoder must not produce a false pass.
-for (const version of ['2.0', '2.1']) {
+for (const version of ['2.0', '2.1', '2.2']) {
   const baseline = JSON.parse(await fs.readFile(`scripts/baseline-${version}.json`, 'utf8'));
   assert.equal(baseline.recipes.length, 6);
   for (const old of baseline.recipes) {
@@ -25,9 +26,15 @@ for (const version of ['2.0', '2.1']) {
     const [rgb, height] = await Promise.all([decodeFile(`${directory}/original.jpg`, old), decodeFile(`${directory}/height.jpg`, old)]);
     assert.equal(hash('sha256', Buffer.concat([rgb, height])), baseline.input[old.id], `${label}: different input, check Sharp and the source files`);
     const original = stylize(rgb, height, old);
-    const neutral = stylize(rgb, height, { ...old, brush: 0, ao: 0, splitAt: 0 });
+    const previous = version === '2.2' ? old : { ...old, brush: 0, ao: 0, splitAt: 0 };
+    const neutral = stylize(rgb, height, { ...previous, ...noPaint });
+    if (version === '2.2') {
+      const current = presets.find(p => p.id === old.id);
+      assert.deepEqual(normalizeRecipe({ ...current, ...noPaint }), normalizeRecipe(old), `${label}: bypass changed the preset`);
+    }
     assert.equal(hash('sha256', original.pixels), baseline.pixels[old.id], `${label}: missing controls`);
     assert.equal(hash('sha256', neutral.pixels), baseline.pixels[old.id], `${label}: zero controls`);
+    assert.deepEqual(neutral.indices, original.indices, `${label}: changed palette indices`);
     const encoded = await encodeTile(neutral.pixels, old);
     assert.equal(hash('sha256', encoded), baseline.png[old.id], `${label}: encoded PNG`);
     // An exact saved preset must bypass WebP/Canvas resampling in the browser, too.
@@ -58,13 +65,21 @@ for (const preset of presets) {
   assert(pixels.equals(Buffer.from(result.pixels)), 'Encoding changed a pixel');
   const again = stylize(rgb, height, preset);
   assert.deepEqual(again.pixels, result.pixels);
+  assert.deepEqual(again.indices, result.indices);
+  const painting = {};
+  for (const key of Object.keys(noPaint)) {
+    const without = stylize(rgb, height, { ...preset, [key]: 0 });
+    const changed = result.indices.reduce((sum, v, i) => sum + Number(v !== without.indices[i]), 0);
+    assert(changed > 0, `${preset.name}: ${key} had no effect`);
+    painting[key] = { amount: preset[key], changedPixels: changed };
+  }
   assert.equal(preset.seamless, true);
   await checkMosaic(`${directory}/mosaic.png`, pixels, preset);
   checkGpl(await fs.readFile(`${directory}/palette.gpl`), preset.palette);
   assert.deepEqual(JSON.parse(await fs.readFile(`${directory}/recipe.json`, 'utf8')), preset);
   tests.push({ material: preset.name, dimensions: [preset.size, preset.size], zoom: preset.zoom || 1, colors,
     sourceChecksum: 'verified', palette: 'exact', paletteLength: preset.palette.length, deterministic: true,
-    mosaic: '9 identical tiles', oppositeEdges: 'identical', sha256: hash('sha256', encoded) });
+    mosaic: '9 identical tiles', oppositeEdges: 'identical', painting, sha256: hash('sha256', encoded) });
   materials.push({ ...preset, source, usedColors: colors });
 
   // Web copies of the inputs. They are bundled into the page, so the built index.html works on its own.
@@ -96,17 +111,18 @@ bundle['README.md'] = Buffer.from(`# Coleção TexelLab ${ENGINE_VERSION}
 
 Seis estudos CC0. Cada pasta contém as entradas originais (albedo e altura), o PNG ilustrado, preview 4x, mosaico 3x3, paleta GPL, receita e créditos.
 
-Baixe o script na aba Pipeline do laboratório. Para reproduzir o azulejo, descompacte o script nesta pasta, instale \`npm install sharp\` e execute:
+Baixe o script na aba Pipeline do laboratório. Para reproduzir o azulejo, descompacte o script nesta pasta, instale \`npm install sharp@0.35.6\` e execute:
 
 \`node cli.mjs --input tile/original.jpg --height tile/height.jpg --recipe tile/recipe.json --out resultado\`
 
-A receita inclui recorte, zona morta, veios, oclusão, rejunte, carvão e a rampa editável. O relatório documenta dimensões, paleta, determinismo, bordas, mosaico e compatibilidade com as receitas 2.0 e 2.1; ele não mede semelhança artística.
+A receita inclui pinceladas, traço vivo e volume por bloco. Zere strokes, ink e volume para voltar ao estudo 2.2. O relatório documenta dimensões, paleta, determinismo, bordas, mosaico e compatibilidade com as receitas 2.0, 2.1 e 2.2; ele não mede semelhança artística.
 `);
 await fs.writeFile('public/downloads/texellab-collection.zip', zipSync(bundle, { level: 6 }));
 
 async function checkCli(version, baseline) {
   const dir = await fs.mkdtemp(path.join(tmpdir(), 'texellab-'));
-  const old = baseline.recipes.find(r => r.id === (version === '2.0' ? 'brick' : 'wood'));
+  const sample = { '2.0': 'brick', '2.1': 'wood', '2.2': 'stone' };
+  const old = baseline.recipes.find(r => r.id === sample[version]);
   const root = `public/materials/${old.id}`, recipeFile = path.join(dir, 'recipe.json');
   const run = (...args) => promisify(execFile)(process.execPath, ['pipeline/cli.mjs', '--input', `${root}/original.jpg`,
     '--height', `${root}/height.jpg`, '--out', dir, ...args]);
@@ -115,13 +131,18 @@ async function checkCli(version, baseline) {
     await fs.writeFile(recipeFile, JSON.stringify(old));
     await run('--recipe', recipeFile);
     assert.equal(hash('sha256', await png()), baseline.png[old.id], `CLI inherited preset fields for ${version}`);
+    await run('--recipe', recipeFile, '--strokes', '0', '--ink', '0', '--volume', '0');
+    assert.equal(hash('sha256', await png()), baseline.png[old.id], `CLI changed zeroed ${version} output`);
     if (version === '2.0') {
-      for (const [flag, value] of [['--brush', '101'], ['--ao', '-1'], ['--ao', 'NaN'], ['--grain-axis', 'z'], ['--colors', '17'], ['--palette', '#bad']])
+      for (const [flag, value] of [['--brush', '101'], ['--ao', '-1'], ['--ao', 'NaN'], ['--grain-axis', 'z'], ['--colors', '17'], ['--palette', '#bad'],
+        ['--ink', '-1'], ['--volume', '101'], ['--strokes', 'NaN']])
         await assert.rejects(run(flag, value), /Invalid/);
       await run('--size', '64', '--brush', '90', '--ao', '64', '--grain', '60', '--grain-axis', 'local',
+        '--ink', '61', '--volume', '80', '--strokes', '95', '--dither', '0',
         '--palette', old.palette.join(','), '--colors', '15', '--seamless');
       const saved = JSON.parse(await fs.readFile(recipeFile, 'utf8'));
       assert.deepEqual([saved.size, saved.brush, saved.ao, saved.grain, saved.grainAxis, saved.palette.length], [64, 90, 64, 60, 'local', 15]);
+      assert.deepEqual([saved.strokes, saved.ink, saved.volume, saved.dither], [95, 61, 80, 0]);
       const encoded = await png(), { pixels } = await checkPng(encoded, saved);
       checkGpl(await fs.readFile(path.join(dir, 'palette.gpl')), saved.palette);
       await checkMosaic(path.join(dir, 'mosaic.png'), pixels, saved);
@@ -144,8 +165,10 @@ function checkEffects() {
   };
   const palette = Array.from({ length: 16 }, (_, i) => '#' + i.toString(16).repeat(6));
   const run = (color, height, opts) => stylize(color, height, { size: n, profile: 'plaster', palette, relief: 0, simplify: 0, dither: 0, ...opts }).indices;
-  const clamped = normalizeRecipe({ brush: 110, ao: -8, grainAxis: 'bad', delight: true });
+  const clamped = normalizeRecipe({ brush: 110, ao: -8, grainAxis: 'bad', delight: true, strokes: 145, ink: -7, volume: Infinity });
   assert.deepEqual([clamped.brush, clamped.ao, clamped.grainAxis, clamped.delight], [100, 0, 'auto', 55]);
+  assert.deepEqual([clamped.strokes, clamped.ink, clamped.volume], [100, 0, 0]);
+  for (const key of Object.keys(noPaint)) assert.equal(normalizeRecipe({})[key], 0);
 
   // With zero height the brick profile gives a constant fractional tone. Only the
   // dither threshold can change, even though the OKLab gradients turn by 90 degrees.
@@ -179,6 +202,42 @@ function checkEffects() {
   assert(breaks < n * 0.3, 'The procedural brush stops at the tile boundary');
   console.log('PASS directional charcoal, adjacent tones and zero-width bypass');
 
+  // Constant pre-paint tone, turning tangent. Long paint marks survive without any dithering.
+  const marks = run(field, flat, { profile: 'brick', strokes: 100 });
+  assert.notDeepEqual(marks, run(field, flat, { profile: 'brick' }));
+  assert.deepEqual(marks, run(field, flat, { profile: 'brick', strokes: 100, brush: 100 }));
+  assert(flips(marks, 8, n) < 0.65 * flips(marks, 8, 1) && flips(marks, 72, 1) < 0.65 * flips(marks, 72, n));
+  const planks = run(flat, null, { grain: 95, grainAxis: 'y', strokes: 100 });
+  assert(flips(planks, 8, n) < 0.5 * flips(planks, 8, 1));
+  console.log('PASS real strokes follow local tangents and forced grain with zero dithering');
+
+  const wall = scan(x => x < 64 ? 70 : 220), raw = run(wall, null, {}), pen = run(wall, null, { ink: 100 });
+  const weights = new Set();
+  for (let y = 0; y < n; y++) {
+    let delta = 0;
+    for (let x = 3; x < n - 3; x++) {
+      const i = y * n + x;
+      if (Math.abs(x - 64) > 2) assert.equal(pen[i], raw[i], 'Ink changed the flat interior');
+      delta += Math.abs(pen[i] - raw[i]);
+    }
+    weights.add(delta);
+  }
+  assert(weights.size >= 3, 'No variation in pressure along the contour');
+  assert.deepEqual(run(flat, null, { ink: 100, volume: 100 }), run(flat, null, {}));
+  console.log('PASS pressure varies on an edge and leaves flat areas untouched');
+
+  const pieces = (x, y) => x % 64 >= 6 && x % 64 < 57 && y % 64 >= 15 && y % 64 < 50 ? 190 : 45;
+  const blocks = scan(pieces), lit = run(flat, blocks, { volume: 100 });
+  const shifted = run(flat, scan((x, y) => pieces((x + 29) % n, (y + 22) % n)), { volume: 100 });
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++)
+    assert.equal(shifted[y * n + x], lit[((y + 22) % n) * n + (x + 29) % n], 'Volume split a wrapped block');
+  for (const tones of [lit, run(blocks, null, { volume: 100 })]) {
+    for (const start of [0, 64, 64 * n, 64 * n + 64]) {
+      assert(tones[start + 22 * n + 14] > tones[start + 42 * n + 48], 'No light gradient inside a block');
+    }
+  }
+  console.log('PASS individual block lighting from height or tone, including pieces crossing both seams');
+
   const face = scan((x, y) => 128 + 64 * Math.sin(y * Math.PI / 64));
   const pit = (x, y) => Math.min(255, Math.hypot(x - 64, y - 64) * 25);
   const center = 64 * n + 64, unlit = run(face, flat, {}), shaded = run(face, scan(pit), { ao: 100 });
@@ -188,8 +247,10 @@ function checkEffects() {
   const trough = scan((x, y) => 128 + 50 * Math.sin(y * Math.PI / 64) - (x > 60 && x < 68 ? 40 : 0));
   assert(run(trough, null, { ao: 100 })[center] < run(trough, null, {})[center], 'No tonal AO');
   const joint = scan(x => x < 25 ? 25 : x >= 64 && x < 65 ? 100 : 220);
-  const ink = run(joint, scan(x => x > 60 && x < 68 ? 55 : 255), { grout: 100, ao: 100, brush: 100, dither: 100 });
-  for (let x = 64; x < ink.length; x += n) assert(ink[x] === 0 && ink[x - 1] > 0 && ink[x + 1] > 0, 'Broken 1px grout');
+  for (const painting of [noPaint, { strokes: 100, ink: 100, volume: 100 }]) {
+    const ink = run(joint, scan(x => x > 60 && x < 68 ? 55 : 255), { grout: 100, ao: 100, brush: 100, dither: 100, ...painting });
+    for (let x = 64; x < ink.length; x += n) assert(ink[x] === 0 && ink[x - 1] > 0 && ink[x + 1] > 0, 'Broken 1px grout');
+  }
   console.log('PASS soft AO with height, sparse cavities, tonal fallback and independent 1px ink');
 
   const stripes = (x, y) => 128 + 60 * Math.sin((x + y) * Math.PI / 8) + 20 * Math.sin((x - y) * 2 * Math.PI / 5);
@@ -220,6 +281,8 @@ function checkEffects() {
     assert.equal(indices[center + 32], count - 1, 'Unused last tone of the secondary ramp');
     const original = run(rust, null, { profile: 'metal', palette: colors, brush: 0, ao: 0 });
     assert.equal(original[center + 32], 2 * mid - 1, 'Changed implicit legacy split');
+    const painted = run(rust, null, { profile: 'metal', palette: colors, splitAt: mid, strokes: 100, ink: 100, volume: 100 });
+    assert(painted.every((v, i) => v < count && (v < mid) === (i % n < n / 2)), 'Paint escaped its sub-ramp');
   }
   console.log('PASS all 8..16 ramp sizes, including odd split ramps');
 }

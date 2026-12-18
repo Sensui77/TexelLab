@@ -21,3 +21,10 @@ export const legacyRenders = new Map(legacy.map(({ recipe, file: asset, colors }
   const material = presets.find(m => m.id === recipe.id)!
   return [recipeKey(material.id, mergeRecipe(material, recipe)), { url: file(material.id, asset), colors }]
 }))
+
+// The comparison picker shows only distinct, verified images. Brick and stone
+// share the same recipe in 2.0 and 2.1, so there is only one PNG for both.
+export const references = new Map(presets.map(({ id }) => {
+  const history = ['2.2', '2.1', '2.0'].map(version => ({ version, url: file(id, `illustrated-${version}.png`) }))
+  return [id, history.filter(item => item.url)]
+}))

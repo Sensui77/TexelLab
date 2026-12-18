@@ -15,6 +15,9 @@
   "dither": 24,
   "brush": 50,
   "seamless": true,
+  "strokes": 42,
+  "ink": 50,
+  "volume": 24,
   "palette": [
     "#172c4c",
     "#294675",

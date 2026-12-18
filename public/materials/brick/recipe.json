@@ -13,6 +13,9 @@
   "dither": 68,
   "brush": 88,
   "seamless": true,
+  "strokes": 90,
+  "ink": 72,
+  "volume": 78,
   "palette": [
     "#261e2a",
     "#392435",

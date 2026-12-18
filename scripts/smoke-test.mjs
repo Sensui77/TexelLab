@@ -25,6 +25,13 @@ const materials = JSON.parse(await fs.readFile('src/data/materials.json', 'utf8'
 const bundled = async (id, file, mime) => `data:${mime};base64,` + (await fs.readFile(`src/assets/materials/${id}/${file}`)).toString('base64');
 const text = bytes => new TextDecoder().decode(bytes);
 const slider = (name, p = page) => p.getByRole('slider', { name, exact: true });
+const paints = [['Pinceladas', 'strokes'], ['Traço vivo', 'ink'], ['Volume por bloco', 'volume']];
+const painting = page.getByRole('switch', { name: 'Pintura orgânica' });
+const advanced = async (p = page, open = true) => {
+  const details = p.locator('.advanced-settings');
+  const isOpen = await details.evaluate(el => el.open);
+  if (isOpen !== open) await details.locator('summary').click();
+};
 const countPicker = page.getByLabel('Quantidade de cores');
 const swatches = page.locator('.palette-strip input[type=color]');
 const readPalette = () => swatches.evaluateAll(inputs => inputs.map(input => input.value));
@@ -57,24 +64,40 @@ try {
   if (!process.env.BASE_URL) built = await preview({ preview: localServer, logLevel: 'error' });
   await page.goto(process.env.BASE_URL || built.resolvedUrls.local[0]);
   await page.waitForLoadState('networkidle');
+  assert.equal(await page.locator('.version').innerText(), 'v2.3');
   assert.equal(await page.locator('.material-card').count(), 6);
+  await advanced();
   for (const m of materials) {
     await page.getByRole('button', { name: 'Abrir ' + m.name, exact: true }).click();
     assert.equal(await page.locator('.file-name strong').textContent(), m.name);
     assert.equal(await page.locator('.stage-image.pixelated').getAttribute('src'), await bundled(m.id, 'illustrated.png', 'image/png'));
     assert.equal(await page.getByLabel('Resolução de saída').inputValue(), String(m.size));
     assert.equal(await page.getByRole('button', { name: `Recorte ${m.zoom || 1}×`, exact: true }).getAttribute('aria-pressed'), 'true');
-    for (const [name, key] of [['Delight', 'delight'], ['Zona morta', 'calm'], ['Simplificação', 'simplify'], ['Veios', 'grain'],
+    for (const [name, key] of [...paints, ['Delight', 'delight'], ['Zona morta', 'calm'], ['Simplificação', 'simplify'], ['Veios', 'grain'],
       ['Relevo', 'relief'], ['Oclusão ambiental', 'ao'], ['Rejunte', 'grout'], ['Dithering', 'dither'], ['Brush Carvão', 'brush']])
       assert.equal(await slider(name).inputValue(), String(m[key] || 0));
     assert.equal(await countPicker.inputValue(), String(m.palette.length));
     assert.deepEqual(await readPalette(), m.palette);
     assert.equal(await page.getByLabel('Costurar bordas').isChecked(), m.seamless);
     if (m.grainAxis === 'local') assert.equal(await page.getByRole('button', { name: 'Veios locais' }).getAttribute('aria-pressed'), 'true');
+    const reference = page.getByLabel('Referência da comparação');
+    await reference.selectOption('2.2');
+    const old = await bundled(m.id, 'illustrated-2.2.png', 'image/png');
+    assert.equal(await page.locator('.archived-image').getAttribute('src'), old);
+    await painting.click();
+    assert.equal(await painting.getAttribute('aria-checked'), 'false');
+    for (const [name] of paints) assert.equal(await slider(name).inputValue(), '0');
+    assert.equal(await page.locator('.stage-image.pixelated').getAttribute('src'), old);
+    await painting.click();
+    assert.equal(await page.locator('.stage-image.pixelated').getAttribute('src'), await bundled(m.id, 'illustrated.png', 'image/png'));
+    await reference.selectOption('original');
   }
   pass('Six real materials switch original, verified output, and every preset parameter');
+  pass('Reference picker and master paint switch match the 2.2 PNG bytes and recover 2.3');
+  await advanced(page, false);
   await page.getByRole('button', { name: 'Abrir Tijolo aparente', exact: true }).click();
   const divider = page.getByRole('slider', { name: 'Divisor entre original e ilustrada' });
+  await page.locator('.comparison-stage').scrollIntoViewIfNeeded();
   await divider.focus(); await page.keyboard.press('ArrowRight'); assert.equal(await divider.getAttribute('aria-valuenow'), '52');
   const bounds = await page.locator('.comparison-stage').boundingBox();
   await page.mouse.move(bounds.x + bounds.width * 0.52, bounds.y + bounds.height / 2); await page.mouse.down();
@@ -92,6 +115,7 @@ try {
   assert.equal(await page.getByRole('dialog').count(), 0); pass('Mosaic, isolated result, expanded view, and Escape');
 
   // Every control, old and new, drives a real render.
+  await advanced();
   await page.getByLabel('Resolução de saída').selectOption('128');
   for (const [name, value] of [['Simplificação', '80'], ['Relevo', '65'], ['Dithering', '78'], ['Delight', '30'], ['Zona morta', '40'],
     ['Rejunte', '50'], ['Veios', '60'], ['Brush Carvão', '0'], ['Oclusão ambiental', '0']])
@@ -120,6 +144,21 @@ try {
   const shaded = await snapshot();
   assert(shaded !== painted, 'AO did not update the image');
   pass('Local axis, charcoal and ambient occlusion independently update the live pixels');
+  await slider('Dithering').fill('0');
+  await painting.click();
+  let last = await snapshot();
+  const values = [82, 64, 85];
+  for (const [i, [name]] of paints.entries()) {
+    await slider(name).fill(String(values[i]));
+    const changed = await snapshot();
+    assert(changed !== last, `${name} did not change pixels without dithering`);
+    last = changed;
+  }
+  await painting.click(); await painting.click();
+  for (const [i, [name]] of paints.entries()) assert.equal(await slider(name).inputValue(), String(values[i]));
+  await slider('Dithering').fill('78');
+  const finished = await snapshot();
+  pass('Paint strokes, variable ink and block shading work with no dithering and survive toggling');
   await page.getByRole('button', { name: 'Exportar textura', exact: true }).click();
   const png = await download('browser-result', page.getByRole('button', { name: 'Baixar PNG' }), '.png');
   const { pixels: exportPixels } = await checkPng(png, { size: 128, palette });
@@ -133,6 +172,7 @@ try {
   const archive = unzipSync(await download('browser-package', page.getByRole('button', { name: 'Baixar ZIP' }), '.zip'));
   assert.equal(Object.keys(archive).length, 6);
   const saved = JSON.parse(text(archive['recipe.json']));
+  assert.deepEqual([saved.strokes, saved.ink, saved.volume], values);
   assert.deepEqual([saved.size, saved.simplify, saved.relief, saved.dither, saved.delight, saved.calm, saved.grout, saved.grain, saved.grainAxis,
     saved.zoom, saved.cropX, saved.cropY, saved.brush, saved.ao, saved.seamless], [128, 80, 65, 78, 30, 40, 50, 60, 'local', 2, 0.75, 0.375, 94, 67, true]);
   assert.deepEqual(saved.palette, palette);
@@ -142,6 +182,8 @@ try {
   assert(archive['source.json']);
   pass('Complete ZIP matches the PNG, GPL, all settings and each pixel of the seamless 3x3 mosaic');
   await page.reload(); await page.waitForLoadState('networkidle');
+  await advanced();
+  for (const [i, [name]] of paints.entries()) assert.equal(await slider(name).inputValue(), String(values[i]));
   assert.equal(await page.getByLabel('Resolução de saída').inputValue(), '128');
   assert.equal(await page.getByRole('button', { name: 'Recorte 2×', exact: true }).getAttribute('aria-pressed'), 'true');
   assert.equal(await slider('Zona morta').inputValue(), '40');
@@ -149,14 +191,39 @@ try {
   assert.equal(await slider('Oclusão ambiental').inputValue(), '67');
   assert.deepEqual(await readPalette(), palette);
   assert.equal(await page.getByRole('button', { name: 'Veios locais' }).getAttribute('aria-pressed'), 'true');
-  assert((await snapshot()) === shaded, 'Reload changed the rendered pixels');
+  assert((await snapshot()) === finished, 'Reload changed the rendered pixels');
   await page.getByRole('button', { name: 'Restaurar parâmetros', exact: true }).click();
   assert.equal(await page.getByLabel('Resolução de saída').inputValue(), '256');
   assert.deepEqual(await readPalette(), materials[0].palette);
   assert.equal(await slider('Brush Carvão').inputValue(), String(materials[0].brush));
+  for (const [name, key] of paints) assert.equal(await slider(name).inputValue(), String(materials[0][key]));
   assert.equal(await page.getByRole('button', { name: 'Recorte 1×', exact: true }).getAttribute('aria-pressed'), 'true');
   assert.equal(await page.getByRole('group', { name: /Posição do recorte/ }).count(), 0);
   pass('Settings persist and reset restores the tested preset');
+
+  const importRecipe = recipe => page.getByLabel('Arquivo da receita').setInputFiles({
+    name: 'recipe.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(recipe)),
+  });
+  await importRecipe({ ...saved, volume: 200 });
+  await page.getByRole('alert').filter({ hasText: 'volume' }).waitFor();
+  await importRecipe({ ...saved, profile: 'tile' });
+  await page.getByRole('alert').filter({ hasText: 'perfil' }).waitFor();
+  assert.equal(await page.locator('.stage-image.pixelated').getAttribute('src'), await bundled('brick', 'illustrated.png', 'image/png'));
+  await importRecipe(saved);
+  assert.equal(await snapshot(), finished, 'The exported recipe did not restore the edited pixels');
+  const original20 = JSON.parse(await fs.readFile('scripts/baseline-2.0.json', 'utf8')).recipes.find(m => m.id === 'brick');
+  const short = { ...original20, size: 64, palette: original20.palette.slice(0, 6), delight: true };
+  await importRecipe(short);
+  await page.waitForFunction(() => document.querySelector('.color-count select').value === '6');
+  await rendered();
+  assert.deepEqual(await readPalette(), short.palette);
+  assert.equal(await slider('Delight').inputValue(), '55');
+  await importRecipe(original20);
+  await page.waitForFunction(() => document.querySelector('.stage-image.pixelated').src.startsWith('data:image/png;base64,'));
+  assert.equal(await page.locator('.stage-image.pixelated').getAttribute('src'), await bundled('brick', 'illustrated-2.0.png', 'image/png'));
+  for (const [name] of paints) assert.equal(await slider(name).inputValue(), '0');
+  await page.getByRole('button', { name: 'Restaurar parâmetros', exact: true }).click();
+  pass('JSON import restores 2.0, short ramps and 2.3 and rejects incompatible or invalid recipes');
 
   await page.getByRole('button', { name: 'Abrir Pedra com musgo', exact: true }).click();
   await countPicker.selectOption('15');
@@ -193,6 +260,7 @@ try {
   for (const m of materials) {
     assert(collection[`${m.id}/illustrated.png`] && (collection[`${m.id}/original.jpg`] || collection[`${m.id}/original.webp`]));
     const settings = JSON.parse(text(collection[`${m.id}/recipe.json`]));
+    assert.deepEqual([settings.strokes, settings.ink, settings.volume], [m.strokes, m.ink, m.volume]);
     assert.deepEqual([settings.brush, settings.ao, settings.palette], [m.brush, m.ao, m.palette]);
     checkGpl(collection[`${m.id}/palette.gpl`], m.palette);
   }
@@ -203,12 +271,15 @@ try {
   assert(await page.locator('#step-4').isVisible());
   await page.getByRole('button', { name: /06\s?Rejunte e bordas/ }).click();
   assert(await page.locator('#step-5').isVisible());
-  await page.getByRole('button', { name: /07\s?Trama e carvão/ }).click();
-  assert(await page.locator('#step-6').isVisible());
+  for (const [i, name] of ['Volume por bloco', 'Pinceladas', 'Traço vivo', 'Trama e carvão'].entries()) {
+    await page.getByRole('button', { name: new RegExp(name) }).click();
+    assert(await page.locator(`#step-${i + 6}`).isVisible());
+  }
   await page.getByRole('button', { name: 'Ver relatório de testes' }).click(); assert.equal(await page.locator('.report-table>div').count(), 6);
   const report = JSON.parse(text(await download('test-report', page.getByRole('link', { name: 'Baixar relatório JSON' }), '.json')));
   assert.equal(report.tests.length, 6); assert(report.tests.every(t => t.oppositeEdges === 'identical'));
-  for (const version of ['2.0', '2.1'])
+  assert.equal(report.engine, 'TexelLab 2.3');
+  for (const version of ['2.0', '2.1', '2.2'])
     assert.equal(report.compatibility.filter(t => t.recipe === version && t.pixels === 'identical' && t.png === 'identical').length, 6);
   await page.keyboard.press('Escape');
   const scriptZip = unzipSync(await download('pipeline-download', page.getByRole('link', { name: 'Baixar o script' }), '.zip'));
@@ -227,6 +298,8 @@ try {
   await page.waitForFunction(() => JSON.parse(localStorage.getItem('texellab.2.materials') || '[]')[0]?.result?.startsWith('data:image/png'), undefined, { timeout: 20000 });
   assert.equal(await page.locator('.material-card').count(), 7);
   assert.equal(await page.locator('.file-name strong').textContent(), 'Madeira de teste');
+  await advanced();
+  for (const [name, key] of paints) assert.equal(await slider(name).inputValue(), String(materials.find(m => m.id === 'wood')[key]));
   assert.equal(await slider('Delight').inputValue(), '55'); assert.equal(await slider('Veios').inputValue(), '85');
   assert(await page.getByLabel('Costurar bordas').isChecked());
   await page.getByRole('button', { name: 'Exportar textura', exact: true }).click();
@@ -242,12 +315,14 @@ try {
   const legacyWood = JSON.parse(await fs.readFile('scripts/baseline-2.1.json', 'utf8')).recipes.find(m => m.id === 'wood');
   await page.evaluate(wood => {
     const [m] = JSON.parse(localStorage.getItem('texellab.2.materials'));
-    for (const key of ['zoom', 'cropX', 'cropY', 'calm', 'grain', 'grainAxis', 'grout', 'brush', 'ao']) delete m[key];
+    for (const key of ['zoom', 'cropX', 'cropY', 'calm', 'grain', 'grainAxis', 'grout', 'brush', 'ao', 'strokes', 'ink', 'volume']) delete m[key];
     localStorage.setItem('texellab.2.materials', JSON.stringify([{ ...m, id: 'local-legacy', name: 'Legado 2.0', delight: true, seamless: false }]));
     localStorage.setItem('texellab.2.recipes', JSON.stringify({ wood, plaster: { profile: 'plaster', size: 256, simplify: 70, relief: 27, dither: 12, palette: ['#484238', '#645647', '#817357', '#9e906a', '#b4a781', '#c7bf99', '#dad0af', '#e9e0c6'], seamless: false, delight: false } }));
   }, legacyWood);
   await page.reload(); await page.waitForLoadState('networkidle');
+  await advanced();
   await page.getByRole('button', { name: 'Abrir Legado 2.0', exact: true }).click();
+  for (const [name] of paints) assert.equal(await slider(name).inputValue(), '0');
   assert((await page.locator('.stage-image.pixelated').getAttribute('src')).startsWith('data:image/png'));
   assert.equal(await slider('Delight').inputValue(), '55'); assert.equal(await slider('Zona morta').inputValue(), '0'); assert.equal(await slider('Veios').inputValue(), '0');
   assert.equal(await slider('Brush Carvão').inputValue(), '0'); assert.equal(await slider('Oclusão ambiental').inputValue(), '0');
@@ -260,7 +335,7 @@ try {
   assert(!await page.getByLabel('Costurar bordas').isChecked());
   pass('2.0 and 2.1 materials retain palette, legacy parameters and neutral new stages');
 
-  for (const version of ['2.0', '2.1']) {
+  for (const version of ['2.0', '2.1', '2.2']) {
     const baseline = JSON.parse(await fs.readFile(`scripts/baseline-${version}.json`, 'utf8'));
     await page.evaluate(recipes => {
       localStorage.setItem('texellab.2.recipes', JSON.stringify(Object.fromEntries(recipes.map(r => [r.id, r]))));
@@ -268,12 +343,13 @@ try {
     await page.reload(); await page.waitForLoadState('networkidle');
     for (const r of baseline.recipes) {
       await page.getByRole('button', { name: 'Abrir ' + r.name, exact: true }).click();
+      for (const [name] of paints) assert.equal(await slider(name).inputValue(), '0');
       const src = await page.locator('.stage-image.pixelated').getAttribute('src');
       assert(src.startsWith('data:image/png;base64,'), `${version} ${r.name}: missing verified preset`);
       assert.equal(createHash('sha256').update(Buffer.from(src.split(',')[1], 'base64')).digest('hex'), baseline.png[r.id]);
     }
   }
-  pass('All 12 exact legacy recipes reopen with the original PNG bytes, without browser resampling');
+  pass('All 18 exact legacy recipes reopen with the original PNG bytes, without browser resampling');
 
   await page.evaluate(() => localStorage.clear()); await page.reload(); await page.waitForLoadState('networkidle');
   for (const [width, height] of [[1440, 900], [1024, 768], [768, 1024], [390, 844], [320, 740]]) {
@@ -283,6 +359,7 @@ try {
     if (width === 390) await page.screenshot({ path: 'artifacts/lab-mobile.png', fullPage: true });
   }
   await page.getByRole('button', { name: 'Abrir Pedra com musgo', exact: true }).click();
+  await advanced();
   for (const width of [1440, 1024, 768, 390, 320]) {
     await resize(width, 850);
     assert(await page.evaluate(() => {
@@ -301,6 +378,7 @@ try {
   assert.equal(await alone.locator('.material-card').count(), 6);
   assert.equal(await alone.evaluate(() => [...document.images].filter(i => !i.complete || !i.naturalWidth).length), 0);
   await alone.getByRole('button', { name: 'Abrir Reboco antigo', exact: true }).click();
+  await advanced(alone);
   await slider('Zona morta', alone).fill('80'); await rendered(alone);
   await alone.close();
   pass('Standalone index.html opened from disk shows every image and renders locally');
@@ -316,6 +394,7 @@ try {
     live.on('worker', () => workers++);
     await live.goto(dev.resolvedUrls.local[0]);
     await live.getByLabel('Quantidade de cores').selectOption('16');
+    await advanced(live);
     await slider('Brush Carvão', live).fill('100'); await rendered(live);
     assert(workers > 0);
     await live.close();

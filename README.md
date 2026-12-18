@@ -1,4 +1,4 @@
-# TexelLab
+# TexelLab 2.3
 
 Laboratório de texturas em React, TypeScript, Vite e Tailwind CSS. A interface, as fontes e os materiais são servidos localmente. Nenhum serviço de geração de imagens ou chave de API é necessário.
 
@@ -11,7 +11,30 @@ npm run dev
 
 O laboratório oferece comparação deslizante, resultado isolado, mosaico 3x3 e inspeção ampliada. Todos os controles do painel são parâmetros reais do processamento. Fotos importadas são recortadas e processadas em um Web Worker. Materiais importados e receitas são guardados no armazenamento local do navegador quando há espaço.
 
-## Acabamento pintado na 2.2
+## Pintura orgânica
+
+Abra **Tijolo aparente** e alterne **Pintura orgânica** em **Parâmetros**. Desligar a pintura zera só os três controles abaixo. Nos seis estudos sem outras edições, isso recupera o PNG exato da 2.2. Ligue novamente para recuperar os valores. Em **Ajustes avançados**, experimente **Dithering** em zero: as pinceladas continuam visíveis, ao contrário do carvão da 2.2.
+
+Para comparar sem alterar a receita, clique em **Original** sobre a foto e escolha uma versão anterior do TexelLab. Cada referência usa o recorte histórico do estudo. Para reabrir uma edição, selecione o material correspondente e use **Ajustes avançados > Carregar receita JSON** com o `recipe.json` do pacote exportado.
+
+[Comparativo dos seis materiais: fotografia, 2.2 e 2.3](artifacts/v2.3-antes-depois.png)
+
+| Controle | Receita / CLI (0 a 100) | O que observar |
+| --- | --- | --- |
+| Pinceladas | `strokes` / `--strokes 90` | Duas camadas de tinta. O pincel toma um tom da superfície e percorre linhas curvas com cerdas, pressão e pontas afiladas. Em madeira, segue os veios. |
+| Traço vivo | `ink` / `--ink 72` | Uma linha de peso variável acompanha as quinas. O lado escuro ganha tinta e o lado iluminado recebe reflexos curtos. |
+| Volume por bloco | `volume` / `--volume 78` | Luz no alto à esquerda e sombra na base de cada peça. O centro e o chanfro são medidos por região, inclusive se o bloco atravessa a emenda. |
+
+```sh
+node pipeline/cli.mjs --input public/materials/brick/original.jpg --height public/materials/brick/height.jpg --preset brick --strokes 90 --ink 72 --volume 78 --out pintura
+node pipeline/cli.mjs --input minha-foto.jpg --preset wood --grain 85 --grain-axis auto --dither 0 --strokes 85 --out madeira
+```
+
+Sem mapa de altura, o volume usa os tons da foto. Os gestos variam com semente fixa: editar um parâmetro não sorteia uma textura nova. A pintura ocorre antes da quantização, dentro das rampas do material, sem interpolar RGB no PNG.
+
+**Receitas antigas.** Use `--recipe` com o JSON salvo e as mesmas entradas. Campos ausentes ou zerados não ativam as novas operações. As referências em `scripts/baseline-2.0.json`, `scripts/baseline-2.1.json` (commit `c30ec43`) e `scripts/baseline-2.2.json` (commit `0b5f9f5`) são fixas. A última foi registrada com o motor original e conferida contra os seis PNGs publicados antes das mudanças. O teste compara SHA-256 de entradas decodificadas, RGBA e PNG para as 18 receitas. Os PNGs históricos são mantidos em `src/assets/materials/` e indexados por `src/data/legacy.json`, sem duplicar receitas iguais.
+
+## Acabamento da 2.2
 
 Para ver a diferença, abra **Tijolo aparente**, mantenha **Dithering** em 68% e mova **Brush Carvão** de 0 a 100%. A trama regular vira uma marca seca que segue a borda. Em **Pedra com musgo**, compare a oclusão em 0 e 72% para ver a sombra nos vãos.
 
@@ -28,11 +51,11 @@ node pipeline/cli.mjs --input public/materials/brick/original.jpg --height publi
 
 Os seis presets atuais usam a costura de bordas. Ela iguala os pixels extremos, mas não corrige o desenho de um recorte desalinhado. Confira o mosaico 3×3 ou use `--no-seamless` para uma entrada que já repete bem.
 
-**Compatibilidade.** Use `--recipe` com o JSON e as entradas originais. Os campos `brush` e `ao` ausentes ou zerados não alteram a saída antiga. A orientação local só atua se for escolhida e `grain` for positivo. `scripts/baseline-2.0.json` permanece intacto; `scripts/baseline-2.1.json` registra as seis receitas e os hashes verificados antes da mudança (commit `c30ec43`). O script de renderização exige igualdade das entradas decodificadas, dos pixels RGBA e dos PNGs das duas bases. Os presets novos não sobrescrevem os valores de receitas antigas.
+Os campos `brush` e `ao` ausentes ou zerados não alteram a saída antiga. A orientação local só atua se for escolhida e `grain` for positivo.
 
 ## Controles da 2.1
 
-A 2.1 acrescentou as seguintes etapas, mantidas na 2.2:
+A 2.1 acrescentou as seguintes etapas, mantidas na 2.3:
 
 | Controle | Receita / CLI | O que faz |
 | --- | --- | --- |
@@ -48,11 +71,11 @@ A 2.1 acrescentou as seguintes etapas, mantidas na 2.2:
 
 - **Laboratório:** selecione um material, ajuste os parâmetros e use **Exportar textura**. O pacote contém o resultado atual, preview nearest 4x, mosaico 3x3, paleta GPL completa, receita JSON com os parâmetros da edição e fonte.
 - **Biblioteca:** busque por nome ou categoria. **Baixar coleção CC0** entrega os seis estudos com albedos e mapas de altura. As fontes e os autores estão em **Fontes e licenças**.
-- **Pipeline:** veja as oito etapas, as observações por material e o relatório. **Baixar o script** entrega a ferramenta de linha de comando, os presets e as instruções, empacotados a partir dos mesmos arquivos que rodam na página.
+- **Pipeline:** veja as onze etapas, as observações por material e o relatório. **Baixar o script** entrega a ferramenta de linha de comando, os presets e as instruções, empacotados a partir dos mesmos arquivos que rodam na página.
 
 ## Motor e arquivos
 
-O mesmo núcleo, `pipeline/engine.mjs`, é usado no Node.js e no navegador. A decodificação e a redução inicial são feitas por Sharp no CLI (`pipeline/cli.mjs`) e por Canvas no navegador (`pipeline/browser.mjs`, dentro de `pipeline/worker.mjs`), portanto podem apresentar pequenas diferenças de reamostragem. Os seis presets atuais e as receitas salvas que correspondem exatamente às referências 2.0/2.1 usam diretamente os PNGs verificados pelo CLI. Ao alterar um parâmetro o navegador volta a processar a entrada localmente.
+O mesmo núcleo, `pipeline/engine.mjs`, é usado no Node.js e no navegador. A decodificação e a redução inicial são feitas por Sharp no CLI (`pipeline/cli.mjs`) e por Canvas no navegador (`pipeline/browser.mjs`, dentro de `pipeline/worker.mjs`), portanto podem apresentar pequenas diferenças de reamostragem. Os seis presets atuais e as receitas salvas que correspondem exatamente às referências 2.0/2.1/2.2 usam diretamente os PNGs verificados pelo CLI. Ao alterar um parâmetro o navegador volta a processar a entrada localmente.
 
 `pipeline/README.md` descreve o algoritmo, seus parâmetros, a costura assistida e o fluxo de retoque para Aseprite, Krita e Godot. O acabamento manual continua opcional; as seis amostras são saídas do motor, não imagens retocadas fora do pipeline.
 
@@ -63,7 +86,7 @@ O mesmo núcleo, `pipeline/engine.mjs`, é usado no Node.js e no navegador. A de
 | `src/assets/materials/` | Cópias WebP em 1K das entradas e os PNGs verificados, gerados pelo script. Viajam dentro da página. |
 | `src/assets/fonts/` | Space Grotesk e IBM Plex Mono em WOFF2, com as licenças OFL. |
 | `public/downloads/` | Relatório de testes e a coleção completa (gerada pelo script). |
-| `scripts/` | Renderização e verificação dos materiais, teste no navegador e as bases 2.0 e 2.1. |
+| `scripts/` | Renderização e verificação dos materiais, teste no navegador e as bases 2.0, 2.1 e 2.2. |
 
 `npm run build` gera um único `dist/index.html` autossuficiente: os seis estudos, as fontes e o worker estão embutidos, então a página funciona até aberta direto do disco. Servida junto com a pasta `dist/downloads`, a coleção baixada traz os arquivos de origem intactos; sozinha, ela é montada a partir das cópias embutidas.
 
@@ -74,6 +97,7 @@ Use Node.js 20.19+ e `npm ci` para instalar as versões do lockfile. O script de
 ```sh
 npx playwright install --with-deps chromium
 node scripts/render-materials.mjs
+node scripts/compare.mjs
 npx tsc --noEmit
 npm run build
 node scripts/smoke-test.mjs
@@ -81,6 +105,6 @@ node scripts/smoke-test.mjs
 
 O smoke test abre e encerra os servidores locais de prévia e desenvolvimento. Para testar uma prévia já em execução, use `BASE_URL=http://localhost:4173 node scripts/smoke-test.mjs`.
 
-Os testes de imagem conferem as duas bases, o CLI, o determinismo, as cores exatas, os limites das rampas, as bordas opostas e cada pixel das nove cópias. Padrões sintéticos isolam a orientação das cerdas, o filtro em diagonal, a sombra com e sem altura e o traço de 1 px. O teste de navegador percorre os seis materiais, os controles, a comparação por mouse e teclado, a exportação, a importação, a persistência de dados antigos e novos, cinco larguras de tela e a página aberta do disco sem servidor. A avaliação artística continua visual.
+Os testes de imagem conferem as três bases, o CLI, o determinismo, as cores exatas, os limites das rampas, as bordas opostas e cada pixel das nove cópias. Padrões sintéticos isolam a orientação das pinceladas e das cerdas, o filtro em diagonal, a pressão da tinta, o volume por peça com e sem altura e o traço de 1 px. O teste de navegador percorre os seis materiais, os controles, a comparação por mouse e teclado, a exportação, a importação, a persistência de dados antigos e novos, cinco larguras de tela e a página aberta do disco sem servidor. A avaliação artística continua visual.
 
 Materiais: cinco scans CC0 do Poly Haven e um material cerâmico procedural CC0 da TextureCan. As licenças das fontes estão em `src/assets/fonts/licenses/`.

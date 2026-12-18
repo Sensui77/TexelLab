@@ -1,15 +1,21 @@
 import { useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react'
-import { ArrowLeftRight, Check, ChevronDown, ChevronLeft, ChevronRight, Columns2, Download, Expand, FileImage, Grid3X3, Image as ImageIcon, LoaderCircle, LocateFixed, MoveHorizontal, MoveVertical, RotateCcw, Scan, SlidersHorizontal, Spline } from 'lucide-react'
+import { ArrowLeftRight, Check, ChevronDown, ChevronLeft, ChevronRight, Columns2, Download, Expand, FileImage, FileJson, Grid3X3, Image as ImageIcon, LoaderCircle, LocateFixed, MoveHorizontal, MoveVertical, Paintbrush, RotateCcw, Scan, Settings2, SlidersHorizontal, Spline } from 'lucide-react'
 import { resizePalette } from '../../pipeline/engine.mjs'
 import type { GrainAxis, Material, Recipe, View } from '../types'
+import { presets, references } from '../data/materials'
+import { openRecipe } from '../lib/files'
+import './workbench.css'
 
 interface PreviewProps {
   material: Material; recipe: Recipe; result: string; original: string; busy: boolean; index: number
   view: View; onView: (v: View) => void; onExpand?: () => void; expanded?: boolean
+  reference: string; onReference: (version: string) => void
 }
 
-export function Preview({ material, recipe, result, original, busy, index, view, onView, onExpand, expanded }: PreviewProps) {
+export function Preview({ material, recipe, result, original, busy, index, view, onView, onExpand, expanded, reference, onReference }: PreviewProps) {
   const [split, setSplit] = useState(50)
+  const versions = references.get(material.id) || []
+  const previous = versions.find(v => v.version === reference)
   const stage = useRef<HTMLDivElement>(null)
   const pointer = useRef<number | null>(null)
   function move(e: PointerEvent<HTMLDivElement>) {
@@ -23,7 +29,7 @@ export function Preview({ material, recipe, result, original, busy, index, view,
     <div className="panel-bar preview-bar"><h2><Scan size={17} />Visualizador</h2>
       <div className="view-actions"><div className="view-tabs" aria-label="Modo de visualização">
         {views.map(({ id, text, icon: Icon }) => <button key={id} className={view === id ? 'active' : ''} onClick={() => onView(id)}
-          aria-pressed={view === id} aria-label={text} title={text}><Icon size={13} /><span>{text}</span></button>)}
+          aria-pressed={view === id} aria-label={text} title={text}><Icon size={14} /><span>{text}</span></button>)}
       </div>{onExpand && <button className="expand-button" onClick={onExpand} aria-label="Ampliar visualizador" title="Ampliar visualizador"><Expand size={16} /></button>}</div>
     </div>
     <div className={`preview-stage ${view === 'compare' ? 'comparison-stage' : ''} ${view === 'mosaic' ? 'mosaic-stage' : ''}`} ref={stage}
@@ -33,12 +39,18 @@ export function Preview({ material, recipe, result, original, busy, index, view,
       {view === 'mosaic' ? <><div className="mosaic-square">{Array.from({ length: 9 }, (_, i) => <img key={i} src={result} alt={i === 0 ? `Mosaico de ${material.name}` : ''} draggable={false} />)}</div>
         <span className="stage-label label-right"><Grid3X3 size={11} />MOSAICO 3 × 3</span></> : <>
         <img className="stage-image pixelated" src={result} alt={`${material.name}, versão ilustrada`} draggable={false} />
-        {view === 'compare' && <img className="stage-image" src={original} alt={`${material.name}, textura original`} draggable={false} style={{ clipPath: `inset(0 ${100 - split}% 0 0)` }} />}
-        {view === 'compare' && split > 10 && <span className="stage-label label-left"><span className="label-dot" />ORIGINAL{recipe.zoom > 1 ? ` · ${recipe.zoom}×` : ''}</span>}
+        {view === 'compare' && <img className={`stage-image ${previous ? 'archived-image' : ''}`} src={previous?.url || original} alt={`${material.name}, ${previous ? `TexelLab ${reference}` : 'textura original'}`} draggable={false} style={{ clipPath: `inset(0 ${100 - split}% 0 0)` }} />}
+        {view === 'compare' && split > 10 && <label className="stage-label label-left" onPointerDown={e => e.stopPropagation()}>
+          <span className="label-dot" />{previous ? `TEXELLAB ${reference}` : `ORIGINAL${recipe.zoom > 1 ? ` · ${recipe.zoom}×` : ''}`}
+          {versions.length > 0 && <><ChevronDown size={12} /><select aria-label="Referência da comparação" title="Comparar com a foto ou com uma versão anterior" value={reference} onChange={e => onReference(e.target.value)}>
+            <option value="original">Foto original</option>
+            {versions.map(v => <option key={v.version} value={v.version}>TexelLab {v.version}{v.version === '2.0' && versions.length === 2 ? ' / 2.1' : ''}</option>)}
+          </select></>}
+        </label>}
         {(view === 'result' || split < 88) && <span className="stage-label label-right processed-label"><span className="label-dot" />ILUSTRADA</span>}
         {view === 'compare' && <div className="split-rule" style={{ left: `${split}%` }}>
           <div className="split-handle" role="slider" tabIndex={0} aria-label="Divisor entre original e ilustrada" aria-valuenow={Math.round(split)} aria-valuemin={0} aria-valuemax={100}
-            aria-valuetext={`${Math.round(split)}% de textura original`} onKeyDown={e => {
+            aria-valuetext={`${Math.round(split)}% de ${previous ? `TexelLab ${reference}` : 'textura original'}`} onKeyDown={e => {
               if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) {
                 e.preventDefault(); setSplit(s => e.key === 'Home' ? 0 : e.key === 'End' ? 100 : Math.max(0, Math.min(100, s + (e.key === 'ArrowRight' ? 2 : -2))))
               }
@@ -48,7 +60,7 @@ export function Preview({ material, recipe, result, original, busy, index, view,
       {busy && <div className="processing-line" aria-label="Processando textura" />}
     </div>
     <div className="preview-footer"><div className="file-name"><FileImage size={15} /><strong>{material.name}</strong><span className="file-id">MAT_{String(index + 1).padStart(3, '0')}</span></div>
-      <div className="preview-meta">{view === 'mosaic' ? '3 × 3 tiles' : `${recipe.size} × ${recipe.size} px`}{recipe.zoom > 1 && view !== 'mosaic' && <span className="meta-zoom">recorte {recipe.zoom}×</span>}<span className="footer-cross">+</span></div>
+      <div className="preview-meta">{view === 'mosaic' ? '3 × 3 tiles' : `${recipe.size} × ${recipe.size} px`}{recipe.zoom > 1 && view !== 'mosaic' && <span className="meta-zoom">recorte {recipe.zoom}×</span>}</div>
     </div>
   </section>
 }
@@ -56,6 +68,33 @@ export function Preview({ material, recipe, result, original, busy, index, view,
 function RangeField({ name, label = name, value, onChange, hint }: { name: string; label?: string; value: number; onChange: (n: number) => void; hint: string }) {
   return <label className="range-field" title={hint}><span className="field-heading"><span>{label}</span><output>{value}<span>%</span></output></span>
     <input type="range" min="0" max="100" value={value} aria-label={name} aria-description={hint} onChange={e => onChange(Number(e.target.value))} style={{ '--fill': `${value}%` } as CSSProperties} /></label>
+}
+
+type Paint = Pick<Recipe, 'strokes' | 'ink' | 'volume'>
+
+function PaintControls({ material, recipe, onChange }: { material: Material; recipe: Recipe; onChange: (patch: Partial<Paint>) => void }) {
+  const lastPaint = useRef(new Map<string, Paint>())
+  const { strokes, ink, volume } = recipe
+  const enabled = strokes + ink + volume > 0
+  function toggle() {
+    if (enabled) {
+      lastPaint.current.set(material.id, { strokes, ink, volume })
+      onChange({ strokes: 0, ink: 0, volume: 0 })
+    } else {
+      const preset = presets.find(p => p.profile === material.profile) || presets[0]
+      onChange(lastPaint.current.get(material.id) ?? { strokes: preset.strokes, ink: preset.ink, volume: preset.volume })
+    }
+  }
+  return <section className="paint-controls" aria-labelledby="paint-title">
+    <div className="paint-heading">
+      <h3 id="paint-title"><Paintbrush size={17} />Pintura orgânica</h3>
+      <button className="paint-switch" role="switch" aria-label="Pintura orgânica" aria-checked={enabled} onClick={toggle}
+        title={enabled ? 'Zerar os três controles de pintura' : 'Restaurar a pintura orgânica'} />
+    </div>
+    <RangeField name="Pinceladas" value={strokes} onChange={strokes => onChange({ strokes })} hint="Pinta gestos largos e acentos finos seguindo a superfície, mesmo sem dithering." />
+    <RangeField name="Traço vivo" value={ink} onChange={ink => onChange({ ink })} hint="Varia a pressão do traço nas bordas e deixa reflexos curtos nas quinas iluminadas." />
+    <RangeField name="Volume por bloco" value={volume} onChange={volume => onChange({ volume })} hint="Ilumina cada peça do alto à esquerda, pelo mapa de altura ou pelos tons da foto." />
+  </section>
 }
 
 // Chooses which block of the source becomes the tile. Positions snap to sixteenths of the image,
@@ -106,6 +145,7 @@ function PaletteField({ recipe, onChange }: { recipe: Recipe; onChange: (patch: 
     <div className="field-heading"><span>Rampa de cores</span>
       <span className="select-wrap color-count"><select aria-label="Quantidade de cores" value={count}
         onChange={e => onChange(resizePalette(recipe, Number(e.target.value)))}>
+        {count < 8 && <option value={count}>{count} cores</option>}
         {Array.from({ length: 9 }, (_, i) => <option key={i} value={i + 8}>{i + 8} cores</option>)}
       </select><ChevronDown size={11} /></span>
     </div>
@@ -121,16 +161,33 @@ function PaletteField({ recipe, onChange }: { recipe: Recipe; onChange: (patch: 
   </div>
 }
 
-export function Inspector({ material, recipe, busy, onChange, onReset, onExport }: {
+function RecipeInput({ material, onApply }: { material: Material; onApply: (recipe: Recipe) => void }) {
+  const [error, setError] = useState('')
+  async function read(file?: File) {
+    if (!file) return
+    setError('')
+    try { onApply(await openRecipe(file, material)) }
+    catch (e) { setError(e instanceof Error ? e.message : 'Não foi possível abrir a receita.') }
+  }
+  return <div className="recipe-input">
+    <label className="text-button"><FileJson size={15} />Carregar receita JSON
+      <input type="file" className="sr-only" aria-label="Arquivo da receita" accept="application/json,.json"
+        onChange={e => { read(e.target.files?.[0]); e.target.value = '' }} />
+    </label>
+    {error && <p role="alert">{error}</p>}
+  </div>
+}
+
+export function Inspector({ material, recipe, busy, onChange, onReset, onExport, notify }: {
   material: Material; recipe: Recipe; busy: boolean; onChange: (r: Recipe) => void; onReset: () => void; onExport: () => void
+  notify: (text: string) => void
 }) {
   const set = (patch: Partial<Recipe>) => onChange({ ...recipe, ...patch })
   return <aside className="inspector panel" aria-label="Parâmetros da textura">
-    <div className="panel-bar"><h2><SlidersHorizontal size={16} />Parâmetros</h2>
-      <button className="reset-button" onClick={onReset} title="Restaurar parâmetros do material" aria-label="Restaurar parâmetros"><RotateCcw size={14} /></button></div>
+    <div className="panel-bar"><h2><SlidersHorizontal size={17} />Parâmetros</h2>
+      <button className="reset-button" onClick={onReset} title="Restaurar parâmetros do material" aria-label="Restaurar parâmetros"><RotateCcw size={14} />Restaurar</button></div>
     <div className="inspector-body">
       <div className="inspector-section" role="group" aria-label="Entrada">
-        <h3 className="section-label">Entrada</h3>
         <label className="field-stack"><span>Resolução</span><span className="select-wrap"><select aria-label="Resolução de saída" value={recipe.size} onChange={e => set({ size: Number(e.target.value) })}>
           {[64, 128, 256, 512].map(n => <option key={n} value={n}>{n} × {n} px</option>)}</select><ChevronDown size={12} /></span></label>
         <div className="field-stack" title="Usa só um bloco da origem antes de reduzir. Em padrões densos, 2× ou 4× em 64 ou 128 px dão a leitura graúda de pixel art."><span>Recorte</span>
@@ -138,28 +195,33 @@ export function Inspector({ material, recipe, busy, onChange, onReset, onExport 
             aria-label={`Recorte ${z}×`} onClick={() => set({ zoom: z })}>{z}×</button>)}</div></div>
         {recipe.zoom > 1 && <CropField image={material.original} recipe={recipe} onChange={(cropX, cropY) => set({ cropX, cropY })} />}
       </div>
-      <div className="inspector-section" role="group" aria-label="Formas">
-        <h3 className="section-label">Formas</h3>
-        <RangeField name="Delight" value={recipe.delight} onChange={delight => set({ delight })} hint="Uniformiza variações amplas de brilho, para que um tijolo mais escuro ou uma mancha não carimbe o mosaico. Acima de 55% o raio também encurta." />
-        <RangeField name="Zona morta" value={recipe.calm} onChange={calm => set({ calm })} hint="Achata o que é calmo: diferenças de cor e de altura abaixo do limiar colapsam na cor dominante antes do filtro." />
-        <RangeField name="Simplificação" value={recipe.simplify} onChange={simplify => set({ simplify })} hint="Agrupa a superfície em formas maiores sem apagar as bordas de cor." />
-        <RangeField name="Veios" value={recipe.grain} onChange={grain => set({ grain })} hint="Alonga a pincelada. Acima de zero, escolha um eixo fixo, automático ou local." />
-        {recipe.grain > 0 && <div className="field-row"><span>Eixo dos veios</span>
-          <div className="segmented axes" role="group" aria-label="Eixo dos veios">{axes.map(({ id, title, icon: Icon, label }) => <button key={id} type="button"
-            aria-pressed={recipe.grainAxis === id} aria-label={title} title={id === 'local' ? 'Seguir a tangente de cada borda' : title}
-            onClick={() => set({ grainAxis: id })}>{Icon && <Icon size={13} />}{label}</button>)}</div></div>}
-      </div>
-      <div className="inspector-section" role="group" aria-label="Acabamento">
-        <h3 className="section-label">Acabamento</h3>
-        <RangeField name="Relevo" value={recipe.relief} onChange={relief => set({ relief })} hint="Controla a luz direcional nas quinas do material." />
-        <RangeField name="Oclusão ambiental" label="Oclusão (AO)" value={recipe.ao} onChange={ao => set({ ao })} hint="Escurece suavemente as cavidades pela altura ou luminosidade, sem traçar linhas." />
-        <RangeField name="Dithering" value={recipe.dither} onChange={dither => set({ dither })} hint="Alarga a faixa de transição entre tons vizinhos onde atuam o Bayer e o carvão." />
-        <RangeField name="Brush Carvão" value={recipe.brush} onChange={brush => set({ brush })} hint="Substitui a trama Bayer por cerdas secas ao longo das bordas. A largura da faixa depende do Dithering." />
-        {recipe.dither === 0 && recipe.brush > 0 && <p className="brush-hint">Aumente o Dithering para ver o carvão.</p>}
-        <RangeField name="Rejunte" value={recipe.grout} onChange={grout => set({ grout })} hint="Limpa os pixels intermediários das bordas e traça uma linha contínua de 1 px nos vales estreitos." />
-        <label className="check-field" title="Aproxima as bordas opostas em uma faixa de 6%. Útil quando o recorte não repete sozinho; confira no mosaico.">
-          <input type="checkbox" checked={recipe.seamless} onChange={e => set({ seamless: e.target.checked })} /><span>Costurar bordas</span></label>
-      </div>
+      <PaintControls material={material} recipe={recipe} onChange={set} />
+      <details className="advanced-settings">
+        <summary><Settings2 size={16} />Ajustes avançados<ChevronDown size={16} /></summary>
+        <div className="inspector-section" role="group" aria-label="Formas">
+          <h3 className="section-label">Formas</h3>
+          <RangeField name="Delight" value={recipe.delight} onChange={delight => set({ delight })} hint="Uniformiza variações amplas de brilho, para que um tijolo mais escuro ou uma mancha não carimbe o mosaico. Acima de 55% o raio também encurta." />
+          <RangeField name="Zona morta" value={recipe.calm} onChange={calm => set({ calm })} hint="Achata o que é calmo: diferenças de cor e de altura abaixo do limiar colapsam na cor dominante antes do filtro." />
+          <RangeField name="Simplificação" value={recipe.simplify} onChange={simplify => set({ simplify })} hint="Agrupa a superfície em formas maiores sem apagar as bordas de cor." />
+          <RangeField name="Veios" value={recipe.grain} onChange={grain => set({ grain })} hint="Alonga a pincelada. Acima de zero, escolha um eixo fixo, automático ou local." />
+          {recipe.grain > 0 && <div className="field-row"><span>Eixo dos veios</span>
+            <div className="segmented axes" role="group" aria-label="Eixo dos veios">{axes.map(({ id, title, icon: Icon, label }) => <button key={id} type="button"
+              aria-pressed={recipe.grainAxis === id} aria-label={title} title={id === 'local' ? 'Seguir a tangente de cada borda' : title}
+              onClick={() => set({ grainAxis: id })}>{Icon && <Icon size={13} />}{label}</button>)}</div></div>}
+        </div>
+        <div className="inspector-section" role="group" aria-label="Acabamento">
+          <h3 className="section-label">Acabamento</h3>
+          <RangeField name="Relevo" value={recipe.relief} onChange={relief => set({ relief })} hint="Controla a luz direcional nas quinas do material." />
+          <RangeField name="Oclusão ambiental" label="Oclusão (AO)" value={recipe.ao} onChange={ao => set({ ao })} hint="Escurece suavemente as cavidades pela altura ou luminosidade, sem traçar linhas." />
+          <RangeField name="Dithering" value={recipe.dither} onChange={dither => set({ dither })} hint="Alarga a faixa de transição entre tons vizinhos onde atuam o Bayer e o carvão." />
+          <RangeField name="Brush Carvão" value={recipe.brush} onChange={brush => set({ brush })} hint="Substitui a trama Bayer por cerdas secas ao longo das bordas. A largura da faixa depende do Dithering." />
+          {recipe.dither === 0 && recipe.brush > 0 && <p className="brush-hint">Aumente o Dithering para ver o carvão. As pinceladas funcionam sem ele.</p>}
+          <RangeField name="Rejunte" value={recipe.grout} onChange={grout => set({ grout })} hint="Limpa os pixels intermediários das bordas e traça uma linha contínua de 1 px nos vales estreitos." />
+          <label className="check-field" title="Aproxima as bordas opostas em uma faixa de 6%. Útil quando o recorte não repete sozinho; confira no mosaico.">
+            <input type="checkbox" checked={recipe.seamless} onChange={e => set({ seamless: e.target.checked })} /><span>Costurar bordas</span></label>
+        </div>
+        <RecipeInput key={material.id} material={material} onApply={next => { onChange(next); notify('Receita aplicada ao material.') }} />
+      </details>
       <PaletteField recipe={recipe} onChange={set} />
       <button className="button button-primary export-button" onClick={onExport} disabled={busy}>{busy ? <LoaderCircle size={16} className="spin" /> : <Download size={16} />}{busy ? 'Processando…' : 'Exportar textura'}</button>
     </div>
