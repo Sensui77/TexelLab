@@ -22,6 +22,7 @@ export default function App() {
   const [custom, setCustom] = useState<Material[]>(() => readLocal('materials', []))
   const [recipes, setRecipes] = useState<Record<string, Partial<Recipe>>>(() => readLocal('recipes', {}))
   const [activeId, setActiveId] = useState('brick'), [view, setView] = useState<View>('compare')
+  const [reference, setReference] = useState('original')
   const [dialog, setDialog] = useState<'import' | 'export' | 'expand' | 'report' | null>(null)
   const [toast, setToast] = useState('')
   const [rendered, setRendered] = useState(nothing)
@@ -100,6 +101,7 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'instant' })
   }
   function select(m: Material) {
+    if (material.id !== m.id) setReference('original')
     setActiveId(m.id)
     if (page !== 'lab') navigate('lab')
     else if (window.innerWidth <= 680) document.querySelector('.workbench')?.scrollIntoView({
@@ -108,18 +110,22 @@ export default function App() {
   }
   function updateRecipe(next: Recipe) { setRecipes(p => ({ ...p, [material.id]: next })) }
   function reset() { setRecipes(p => { const next = { ...p }; delete next[material.id]; return next }); notify('Parâmetros originais restaurados.') }
-  const previewProps = { material, recipe, result, original, busy, index, view, onView: setView }
+  const previewProps = { material, recipe, result, original, busy, index, view, onView: setView, reference, onReference: setReference }
   const nav = [{ id: 'lab' as const, name: 'Laboratório' }, { id: 'library' as const, name: 'Biblioteca' }, { id: 'pipeline' as const, name: 'Pipeline' }]
   return <div className="app-shell">
     <header className="site-header"><div className="header-inner"><Brand onClick={() => navigate('lab')} /><span className="header-separator" />
       <nav className="main-nav" aria-label="Navegação principal">{nav.map(item => <a key={item.id} href={'#' + pageHash[item.id]} onClick={e => { e.preventDefault(); navigate(item.id) }} aria-current={page === item.id ? 'page' : undefined} className={page === item.id ? 'current' : ''}>{item.name}</a>)}</nav>
-      <div className="system-status"><span className="system-dot" /><span>Motor ativo</span><span className="version">v{ENGINE_VERSION}</span></div></div></header>
+      <div className="system-status"><span className="system-dot" /><span>{busy ? 'Processando' : 'Motor ativo'}</span><span className="version">v{ENGINE_VERSION}</span></div></div></header>
     <main className="main-container">
       {page === 'lab' && <div className="page-content">
-        <div className="page-intro"><div><div className="eyebrow"><span className="eyebrow-dashes">//</span>ESTÚDIO DE MATERIAIS</div><h1>Laboratório de texturas<span className="title-period">.</span></h1>
-          <p>Transforme fotografias em texturas ilustradas com pinceladas de carvão.</p></div>
-          <button className="button button-secondary import-button" onClick={() => setDialog('import')}><Upload size={15} />Importar textura</button></div>
-        <div className="workbench"><Preview {...previewProps} onExpand={() => setDialog('expand')} /><Inspector material={material} recipe={recipe} onChange={updateRecipe} busy={busy || Boolean(error)} onReset={reset} onExport={() => setDialog('export')} /></div>
+        <div className="page-intro lab-intro"><div><h1>Laboratório de texturas<span className="title-period">.</span></h1>
+          <p>Transforme fotografias em texturas com acabamento de pintura à mão.</p></div>
+          <button className="button button-secondary import-button" onClick={() => setDialog('import')}><Upload size={16} />Importar textura</button></div>
+        <div className="workbench">
+          <Preview {...previewProps} onExpand={() => setDialog('expand')} />
+          <Inspector material={material} recipe={recipe} onChange={updateRecipe} busy={busy || Boolean(error)}
+            onReset={reset} onExport={() => setDialog('export')} notify={notify} />
+        </div>
         {error && <div className="error-message" role="alert">{error} <button onClick={reset}>Restaurar parâmetros</button></div>}
         <section className="material-section"><div className="collection-heading"><div className="section-heading"><Layers3 size={19} /><h2>Biblioteca de materiais</h2><span className="count-badge">{String(materials.length).padStart(2, '0')}</span></div>
           <button className="text-button view-library" onClick={() => navigate('library')}>Ver biblioteca<ArrowUpRight size={14} /></button></div>

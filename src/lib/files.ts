@@ -1,6 +1,6 @@
 import { strToU8, zipSync } from 'fflate'
-import { gpl } from '../../pipeline/engine.mjs'
-import type { Material, Recipe } from '../types'
+import { gpl, isPalette, normalizeRecipe } from '../../pipeline/engine.mjs'
+import { mergeRecipe, type Material, type Recipe } from '../types'
 
 export function saveBlob(blob: Blob, name: string) {
   const url = URL.createObjectURL(blob)
@@ -19,6 +19,26 @@ export async function loadImage(url: string): Promise<HTMLImageElement> {
 
 // The same GPL writer as the CLI.
 export const paletteText = (palette: string[], name: string) => gpl(palette, name)
+
+export async function openRecipe(file: File, material: Material) {
+  if (file.size > 128 * 1024) throw Error('Escolha um arquivo recipe.json de até 128 KB.')
+  let saved: Partial<Record<keyof Recipe, unknown>>
+  try { saved = JSON.parse(await file.text()) }
+  catch { throw Error('Não foi possível ler o JSON da receita.') }
+  if (!saved || typeof saved.profile !== 'string' || typeof saved.size !== 'number' || !isPalette(saved.palette))
+    throw Error('Selecione o arquivo recipe.json exportado pelo TexelLab.')
+  if (saved.profile !== material.profile) throw Error('Abra um material do mesmo perfil da receita e tente novamente.')
+
+  // Old recipes must not inherit any controls from the current edit. Reject a
+  // malformed supplied value instead of silently replacing it with its default.
+  const recipe = mergeRecipe(material, { ...normalizeRecipe({}), ...saved })
+  for (const key of Object.keys(recipe) as (keyof Recipe)[]) {
+    const value = saved[key]
+    if (value === undefined || key === 'palette' || (key === 'delight' && typeof value === 'boolean')) continue
+    if (value !== recipe[key]) throw Error(`Valor inválido na receita: ${key}.`)
+  }
+  return recipe
+}
 
 export async function makePreview(url: string, n: number, tile: boolean) {
   const img = await loadImage(url)

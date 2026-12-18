@@ -43,11 +43,11 @@ export async function downloadCollection(materials: Material[]) {
 
 Seis estudos CC0. Cada pasta contém o albedo e o mapa de altura (cópias WebP em 1K), o PNG ilustrado, preview 4x, mosaico 3x3, paleta GPL, receita e créditos. Os arquivos de origem, com seus checksums, estão nos endereços de cada source.json.
 
-Baixe o script na aba Pipeline do laboratório. Para reproduzir o azulejo, descompacte o script nesta pasta, instale \`npm install sharp\` e execute:
+Baixe o script na aba Pipeline do laboratório. Para reproduzir o azulejo, descompacte o script nesta pasta, instale \`npm install sharp@0.35.6\` e execute:
 
 \`node cli.mjs --input tile/original.webp --height tile/height.webp --recipe tile/recipe.json --out resultado\`
 
-A receita inclui recorte, zona morta, veios, oclusão, rejunte, carvão e todas as cores da rampa. Os hashes do relatório referem-se aos arquivos de origem; a partir das cópias WebP o resultado pode diferir em alguns pixels.
+A receita inclui pinceladas, traço vivo, volume por bloco, recorte, zona morta, veios, oclusão, rejunte, carvão e todas as cores da rampa. Os hashes do relatório referem-se aos arquivos de origem; a partir das cópias WebP o resultado pode diferir em alguns pixels.
 `),
   }
   for (const m of materials) {

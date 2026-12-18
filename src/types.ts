@@ -20,6 +20,9 @@ export interface Recipe {
   grout: number
   dither: number
   brush: number
+  strokes: number
+  ink: number
+  volume: number
   palette: string[]
   splitAt: number
   seamless: boolean
@@ -46,6 +49,9 @@ export interface Material {
   grout?: number
   ao?: number
   brush?: number
+  strokes?: number
+  ink?: number
+  volume?: number
   seamless?: boolean
   original: string
   heightMap: string | null
@@ -63,7 +69,7 @@ export function getRecipe(m: Material): Recipe {
 // passes to zero in the same way as the CLI, including boolean Delight from 2.0.
 export function mergeRecipe(m: Material, stored?: Partial<Record<keyof Recipe, unknown>> | null): Recipe {
   const source = stored && typeof stored === 'object' ? stored : m
-  const { zoom, cropX, cropY, delight, calm, grain, grainAxis, grout, ao, brush, splitAt, seamless } = normalizeRecipe(source)
+  const { zoom, cropX, cropY, delight, calm, grain, grainAxis, grout, ao, brush, strokes, ink, volume, splitAt, seamless } = normalizeRecipe(source)
   const amount = (key: 'simplify' | 'relief' | 'dither') => {
     const value = source[key]
     return typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.min(100, value)) : m[key]
@@ -72,7 +78,7 @@ export function mergeRecipe(m: Material, stored?: Partial<Record<keyof Recipe, u
     profile: m.profile,
     size: typeof source.size === 'number' && [64, 128, 256, 512].includes(source.size) ? source.size : m.size,
     zoom, cropX, cropY, delight, calm, simplify: amount('simplify'), grain, grainAxis,
-    relief: amount('relief'), ao, grout, dither: amount('dither'), brush, splitAt, seamless,
-    palette: [...(isPalette(source.palette) && source.palette.length >= 8 ? source.palette : m.palette)],
+    relief: amount('relief'), ao, grout, dither: amount('dither'), brush, strokes, ink, volume, splitAt, seamless,
+    palette: [...(isPalette(source.palette) ? source.palette : m.palette)],
   }
 }

@@ -59,6 +59,9 @@ node cli.mjs --input photo.jpg [--preset brick|stone|wood|tile|metal|plaster] [-
   --relief 0..100           luz nas quinas do mapa de altura
   --ao 0..100               oclusão ambiental suave nas concavidades
   --grout 0..100            encaixe de borda e linha fina de rejunte
+  --strokes 0..100          pinceladas curvas, da base larga aos acentos finos
+  --ink 0..100              traço vivo com pressão variável nas bordas
+  --volume 0..100           luz e sombra calculadas por bloco
   --dither 0..100           largura da trama entre tons vizinhos
   --brush 0..100            mistura Bayer e carvão na faixa de dithering
   --colors 8..16            redimensiona a rampa mantendo os extremos
@@ -72,13 +75,13 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   if (!get('--input') || args.includes('--help')) console.log(help);
   else {
     const presets = JSON.parse(await fs.readFile(new URL('./presets.json', import.meta.url), 'utf8'));
-    // A saved recipe must not silently inherit the new preset's brush, AO, crop or local axis.
+    // Saved recipes start with neutral passes, never the current preset's painting.
     const saved = get('--recipe') ? JSON.parse(await fs.readFile(get('--recipe'), 'utf8')) : null;
     const base = get('--preset') ? presets.find(p => p.id === get('--preset'))
       : presets.find(p => p.id === saved?.profile) ?? presets[0];
     if (!base) throw Error('Unknown preset. Run --help.');
     const recipe = saved ? { ...base, ...normalizeRecipe({}), ...saved } : { ...base };
-    const amounts = ['simplify', 'dither', 'relief', 'calm', 'grain', 'grout', 'brush', 'ao'];
+    const amounts = ['simplify', 'dither', 'relief', 'calm', 'grain', 'grout', 'brush', 'ao', 'strokes', 'ink', 'volume'];
     for (const key of ['size', 'zoom', ...amounts])
       if (args.includes('--' + key)) recipe[key] = Number(get('--' + key));
     if (args.includes('--delight')) recipe.delight = /^\d+(\.\d+)?$/.test(get('--delight') || '') ? Number(get('--delight')) : 55;
