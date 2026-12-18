@@ -11,13 +11,13 @@
   "dependencies": {
     "clsx": "2.1.1",
     "fflate": "^0.8.4",
-    "lucide-react": "^1.91.0",
+    "lucide-react": "^1.94.0",
     "react": "19.2.6",
     "react-dom": "19.2.6",
     "tailwind-merge": "3.4.0"
   },
   "devDependencies": {
-    "@playwright/test": "^1.66.0",
+    "@playwright/test": "^1.66.1",
     "@tailwindcss/vite": "4.1.17",
     "@types/node": "22.19.17",
     "@types/react": "19.2.7",

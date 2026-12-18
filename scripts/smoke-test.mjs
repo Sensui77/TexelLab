@@ -6,6 +6,7 @@ import { chromium } from '@playwright/test';
 import sharp from 'sharp';
 import { unzipSync } from 'fflate';
 import { createServer, preview } from 'vite';
+import { normalizeRecipe } from '../pipeline/engine.mjs';
 import { checkGpl, checkMosaic, checkPng } from './check-output.mjs';
 
 const localServer = { host: '127.0.0.1', port: 0, open: false };
@@ -22,6 +23,12 @@ watch(page);
 const results = [];
 const pass = (name) => { results.push(name); console.log('PASS', name); };
 const materials = JSON.parse(await fs.readFile('src/data/materials.json', 'utf8'));
+const baseline22 = JSON.parse(await fs.readFile('scripts/baseline-2.2.json', 'utf8')).recipes;
+const baseKeys = r => {
+  const n = normalizeRecipe(r);
+  return JSON.stringify([n.profile, n.size, n.zoom, n.cropX, n.cropY, n.delight, n.calm, n.simplify, n.grain, n.grainAxis,
+    n.relief, n.ao, n.grout, n.dither, n.brush, n.palette, n.splitAt, n.seamless]);
+};
 const bundled = async (id, file, mime) => `data:${mime};base64,` + (await fs.readFile(`src/assets/materials/${id}/${file}`)).toString('base64');
 const text = bytes => new TextDecoder().decode(bytes);
 const slider = (name, p = page) => p.getByRole('slider', { name, exact: true });
@@ -83,17 +90,24 @@ try {
     const reference = page.getByLabel('Referência da comparação');
     await reference.selectOption('2.2');
     const old = await bundled(m.id, 'illustrated-2.2.png', 'image/png');
+    const currentPng = await bundled(m.id, 'illustrated.png', 'image/png');
     assert.equal(await page.locator('.archived-image').getAttribute('src'), old);
     await painting.click();
     assert.equal(await painting.getAttribute('aria-checked'), 'false');
     for (const [name] of paints) assert.equal(await slider(name).inputValue(), '0');
-    assert.equal(await page.locator('.stage-image.pixelated').getAttribute('src'), old);
+    const old22 = baseline22.find(r => r.id === m.id);
+    if (baseKeys(m) === baseKeys(old22)) {
+      assert.equal(await page.locator('.stage-image.pixelated').getAttribute('src'), old);
+    } else {
+      await rendered();
+      assert.notEqual(await page.locator('.stage-image.pixelated').getAttribute('src'), currentPng);
+    }
     await painting.click();
-    assert.equal(await page.locator('.stage-image.pixelated').getAttribute('src'), await bundled(m.id, 'illustrated.png', 'image/png'));
+    assert.equal(await page.locator('.stage-image.pixelated').getAttribute('src'), currentPng);
     await reference.selectOption('original');
   }
   pass('Six real materials switch original, verified output, and every preset parameter');
-  pass('Reference picker and master paint switch match the 2.2 PNG bytes and recover 2.3');
+  pass('Reference picker shows exact 2.2 PNG bytes and master paint switch toggles and recovers 2.3');
   await advanced(page, false);
   await page.getByRole('button', { name: 'Abrir Tijolo aparente', exact: true }).click();
   const divider = page.getByRole('slider', { name: 'Divisor entre original e ilustrada' });
@@ -157,6 +171,7 @@ try {
   await painting.click(); await painting.click();
   for (const [i, [name]] of paints.entries()) assert.equal(await slider(name).inputValue(), String(values[i]));
   await slider('Dithering').fill('78');
+  await page.getByLabel('Costurar bordas').check();
   const finished = await snapshot();
   pass('Paint strokes, variable ink and block shading work with no dithering and survive toggling');
   await page.getByRole('button', { name: 'Exportar textura', exact: true }).click();
@@ -222,8 +237,14 @@ try {
   await page.waitForFunction(() => document.querySelector('.stage-image.pixelated').src.startsWith('data:image/png;base64,'));
   assert.equal(await page.locator('.stage-image.pixelated').getAttribute('src'), await bundled('brick', 'illustrated-2.0.png', 'image/png'));
   for (const [name] of paints) assert.equal(await slider(name).inputValue(), '0');
+  const original22 = baseline22.find(m => m.id === 'brick');
+  await importRecipe({ ...original22, strokes: 90, ink: 72, volume: 78 });
+  await rendered();
+  await painting.click();
+  await page.waitForFunction(() => document.querySelector('.stage-image.pixelated').src.startsWith('data:image/png;base64,'));
+  assert.equal(await page.locator('.stage-image.pixelated').getAttribute('src'), await bundled('brick', 'illustrated-2.2.png', 'image/png'));
   await page.getByRole('button', { name: 'Restaurar parâmetros', exact: true }).click();
-  pass('JSON import restores 2.0, short ramps and 2.3 and rejects incompatible or invalid recipes');
+  pass('JSON import restores 2.0, 2.2 toggle parity, short ramps and 2.3 and rejects incompatible or invalid recipes');
 
   await page.getByRole('button', { name: 'Abrir Pedra com musgo', exact: true }).click();
   await countPicker.selectOption('15');
@@ -277,7 +298,8 @@ try {
   }
   await page.getByRole('button', { name: 'Ver relatório de testes' }).click(); assert.equal(await page.locator('.report-table>div').count(), 6);
   const report = JSON.parse(text(await download('test-report', page.getByRole('link', { name: 'Baixar relatório JSON' }), '.json')));
-  assert.equal(report.tests.length, 6); assert(report.tests.every(t => t.oppositeEdges === 'identical'));
+  assert.equal(report.tests.length, 6);
+  assert(report.tests.every((t, i) => t.mosaic === '9 identical tiles' && t.oppositeEdges === (materials[i].seamless ? 'identical' : 'periodic')));
   assert.equal(report.engine, 'TexelLab 2.3');
   for (const version of ['2.0', '2.1', '2.2'])
     assert.equal(report.compatibility.filter(t => t.recipe === version && t.pixels === 'identical' && t.png === 'identical').length, 6);

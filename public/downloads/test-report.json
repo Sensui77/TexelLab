@@ -14,22 +14,22 @@
       "paletteLength": 12,
       "deterministic": true,
       "mosaic": "9 identical tiles",
-      "oppositeEdges": "identical",
+      "oppositeEdges": "periodic",
       "painting": {
         "strokes": {
           "amount": 90,
-          "changedPixels": 27404
+          "changedPixels": 26748
         },
         "ink": {
           "amount": 72,
-          "changedPixels": 12394
+          "changedPixels": 11178
         },
         "volume": {
           "amount": 78,
-          "changedPixels": 32050
+          "changedPixels": 32400
         }
       },
-      "sha256": "c5f4fea6e8c4824530556ec481382f3ee5ffdc85a91f1f085b70c617a83bbfd2"
+      "sha256": "ae20870967c8e28e72e8f8897233da404bee106285b5aed49be9e32c11303251"
     },
     {
       "material": "Pedra com musgo",
@@ -44,22 +44,22 @@
       "paletteLength": 16,
       "deterministic": true,
       "mosaic": "9 identical tiles",
-      "oppositeEdges": "identical",
+      "oppositeEdges": "periodic",
       "painting": {
         "strokes": {
           "amount": 74,
-          "changedPixels": 24018
+          "changedPixels": 21611
         },
         "ink": {
           "amount": 68,
-          "changedPixels": 13545
+          "changedPixels": 12223
         },
         "volume": {
           "amount": 92,
-          "changedPixels": 37733
+          "changedPixels": 37493
         }
       },
-      "sha256": "316d2f390ef9fa3daf68e8a0b2c9d1b1bb2afe3f85a7aba51d0038c21b922f67"
+      "sha256": "d0d45f15d9e48f18ceaf255698955ea3fa2a537515f2750a90ba02dfa26ad869"
     },
     {
       "material": "Madeira rústica",
@@ -74,22 +74,22 @@
       "paletteLength": 12,
       "deterministic": true,
       "mosaic": "9 identical tiles",
-      "oppositeEdges": "identical",
+      "oppositeEdges": "periodic",
       "painting": {
         "strokes": {
           "amount": 81,
-          "changedPixels": 29285
+          "changedPixels": 28400
         },
         "ink": {
           "amount": 54,
-          "changedPixels": 8918
+          "changedPixels": 6010
         },
         "volume": {
           "amount": 58,
-          "changedPixels": 31352
+          "changedPixels": 33547
         }
       },
-      "sha256": "36b7d1d572bf3aa79f6366a8c53646237816f123a820e9dd780c2b7759a0f08e"
+      "sha256": "9587b12490080aaa8aaf4c4eb0a1350b97e470452627cd256b0238d1b8a22084"
     },
     {
       "material": "Azulejo floral",
@@ -104,22 +104,22 @@
       "paletteLength": 8,
       "deterministic": true,
       "mosaic": "9 identical tiles",
-      "oppositeEdges": "identical",
+      "oppositeEdges": "periodic",
       "painting": {
         "strokes": {
           "amount": 42,
-          "changedPixels": 2440
+          "changedPixels": 2013
         },
         "ink": {
           "amount": 50,
-          "changedPixels": 1812
+          "changedPixels": 1673
         },
         "volume": {
           "amount": 24,
-          "changedPixels": 2678
+          "changedPixels": 2406
         }
       },
-      "sha256": "e0d0515bdfcf02e31c1dff6973547a465b915098626ea5440bb27069e6edee17"
+      "sha256": "72c5dc7b518eca4faf26efa8c3f50862e69df16f80478ab77c9d6076f82d7d73"
     },
     {
       "material": "Metal oxidado",
@@ -134,22 +134,22 @@
       "paletteLength": 12,
       "deterministic": true,
       "mosaic": "9 identical tiles",
-      "oppositeEdges": "identical",
+      "oppositeEdges": "periodic",
       "painting": {
         "strokes": {
           "amount": 68,
-          "changedPixels": 17675
+          "changedPixels": 16605
         },
         "ink": {
           "amount": 59,
-          "changedPixels": 8028
+          "changedPixels": 6967
         },
         "volume": {
           "amount": 41,
-          "changedPixels": 10426
+          "changedPixels": 10035
         }
       },
-      "sha256": "e7308218774b0084466d994dadba3d12170ab94024d91e7ea0d157a46a44ae36"
+      "sha256": "c5fb23159f8e0e56c96f238c071c7de8ac231cb70faf4e8edb4fbc9416f23a0d"
     },
     {
       "material": "Reboco antigo",
@@ -164,22 +164,22 @@
       "paletteLength": 8,
       "deterministic": true,
       "mosaic": "9 identical tiles",
-      "oppositeEdges": "identical",
+      "oppositeEdges": "periodic",
       "painting": {
         "strokes": {
           "amount": 46,
-          "changedPixels": 14018
+          "changedPixels": 12419
         },
         "ink": {
           "amount": 64,
-          "changedPixels": 1842
+          "changedPixels": 1482
         },
         "volume": {
           "amount": 32,
-          "changedPixels": 10767
+          "changedPixels": 9515
         }
       },
-      "sha256": "3f4ecaf39ab8e411b4349b7d0be2b567ca7896f1cbccc7bde2cb7289c25e8d9d"
+      "sha256": "f58b8c3e7f1f72563d9e3325dbccb37412613386bbc3c6ac17a48f4660dc5a0c"
     }
   ],
   "compatibility": [

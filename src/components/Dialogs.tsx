@@ -73,7 +73,7 @@ export function ReportDialog({ materials, onClose }: { materials: Material[]; on
   return <Modal title="Relatório de testes" eyebrow={`VALIDAÇÃO / PIPELINE ${ENGINE_VERSION}`} onClose={onClose}>
     <p className="modal-description">As seis texturas usam apenas as cores da rampa e se repetem pixel a pixel em outra execução. As 18 receitas de referência das versões 2.0, 2.1 e 2.2 mantêm os mesmos pixels e PNGs.</p>
     <div className="report-table">{materials.map(m => <div key={m.id}><Check size={15} /><span>{m.name}</span><small>{m.size}²{m.zoom && m.zoom > 1 ? ` · recorte ${m.zoom}×` : ''} · {m.usedColors} cores</small></div>)}</div>
-    <p className="form-hint">Verificamos os pixels das nove cópias e a igualdade entre as bordas opostas. Em fotos importadas, inspecione também o alinhamento do desenho.</p>
+    <p className="form-hint">Verificamos cada pixel das nove cópias do mosaico e a continuidade periódica das bordas (ou igualdade exata quando Costurar bordas está ativo). Em fotos importadas, inspecione também o alinhamento do desenho.</p>
     <a className="button button-primary full-button" href="#relatorio" onClick={e => { e.preventDefault(); downloadReport() }}><FileJson size={16} />Baixar relatório JSON</a>
   </Modal>
 }

@@ -13,17 +13,17 @@ O laboratório oferece comparação deslizante, resultado isolado, mosaico 3x3 e
 
 ## Pintura orgânica
 
-Abra **Tijolo aparente** e alterne **Pintura orgânica** em **Parâmetros**. Desligar a pintura zera só os três controles abaixo. Nos seis estudos sem outras edições, isso recupera o PNG exato da 2.2. Ligue novamente para recuperar os valores. Em **Ajustes avançados**, experimente **Dithering** em zero: as pinceladas continuam visíveis, ao contrário do carvão da 2.2.
+Abra **Tijolo aparente** e alterne **Pintura orgânica** em **Parâmetros**. Desligar a pintura zera os três controles abaixo; ligue novamente para recuperar os valores. Em **Ajustes avançados**, experimente **Dithering** baixo ou em zero (como no **Azulejo floral** e no **Reboco antigo**): as pinceladas continuam visíveis com planos limpos, ao contrário do carvão da 2.2.
 
-Para comparar sem alterar a receita, clique em **Original** sobre a foto e escolha uma versão anterior do TexelLab. Cada referência usa o recorte histórico do estudo. Para reabrir uma edição, selecione o material correspondente e use **Ajustes avançados > Carregar receita JSON** com o `recipe.json` do pacote exportado.
+Para comparar com o PNG exato da 2.2 sem alterar a receita, clique em **Original** sobre a foto e escolha uma versão anterior do TexelLab. Cada referência usa o recorte histórico do estudo. Para reproduzir qualquer uma das 18 receitas 2.0, 2.1 ou 2.2 bit a bit, use **Ajustes avançados > Carregar receita JSON** com o `recipe.json` correspondente.
 
 [Comparativo dos seis materiais: fotografia, 2.2 e 2.3](artifacts/v2.3-antes-depois.png)
 
 | Controle | Receita / CLI (0 a 100) | O que observar |
 | --- | --- | --- |
-| Pinceladas | `strokes` / `--strokes 90` | Duas camadas de tinta. O pincel toma um tom da superfície e percorre linhas curvas com cerdas, pressão e pontas afiladas. Em madeira, segue os veios. |
-| Traço vivo | `ink` / `--ink 72` | Uma linha de peso variável acompanha as quinas. O lado escuro ganha tinta e o lado iluminado recebe reflexos curtos. |
-| Volume por bloco | `volume` / `--volume 78` | Luz no alto à esquerda e sombra na base de cada peça. O centro e o chanfro são medidos por região, inclusive se o bloco atravessa a emenda. |
+| Pinceladas | `strokes` / `--strokes 90` | Duas camadas *coarse-to-fine* guiadas por um mapa periódico de detalhe (bordas OKLab/altura + curvatura das tangentes): gestos largos nas áreas calmas e acentos secos perto das quinas, sem migalhas de 1–2 px. Em madeira, segue os veios. |
+| Traço vivo | `ink` / `--ink 72` | Linha com leve *domain warp* periódico, peso variável, reforço em encontros de 2–3 blocos e reflexos curtos nas quinas iluminadas. Pontos 1×1 isolados são descartados e os contornos escuros mais fortes são travados contra dithering e limpeza. |
+| Volume por bloco | `volume` / `--volume 78` | Luz no alto à esquerda, luz rebatida sutil na borda inferior e variação determinística de tom (±7%) por peça a partir da geometria desembrulhada. Detecta automaticamente argamassa em teia invertida (pedra com musgo) e mapas quase planos (azulejos). |
 
 ```sh
 node pipeline/cli.mjs --input public/materials/brick/original.jpg --height public/materials/brick/height.jpg --preset brick --strokes 90 --ink 72 --volume 78 --out pintura
@@ -49,7 +49,7 @@ Para ver a diferença, abra **Tijolo aparente**, mantenha **Dithering** em 68% e
 node pipeline/cli.mjs --input public/materials/brick/original.jpg --height public/materials/brick/height.jpg --preset brick --grain 38 --grain-axis local --dither 68 --brush 88 --ao 52 --seamless --out resultado
 ```
 
-Os seis presets atuais usam a costura de bordas. Ela iguala os pixels extremos, mas não corrige o desenho de um recorte desalinhado. Confira o mosaico 3×3 ou use `--no-seamless` para uma entrada que já repete bem.
+Os seis presets atuais mantêm `seamless: false` porque as entradas 1K CC0 (incluindo o **Azulejo floral** alinhado ao rejunte em `cropX: 0.5, cropY: 0.5` para fechar 2 × 2 flores inteiras) já se repetem perfeitamente sem precisar borrar 6% das bordas. Para fotos comuns ou recortes que não se fecham sozinhos, ative **Costurar bordas** ou `--seamless` e confira o mosaico 3×3.
 
 Os campos `brush` e `ao` ausentes ou zerados não alteram a saída antiga. A orientação local só atua se for escolhida e `grain` for positivo.
 
