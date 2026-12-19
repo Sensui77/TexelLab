@@ -1,5 +1,5 @@
 // Shared by the CLI and the browser worker. Missing paint controls always mean bypass.
-export const ENGINE_VERSION = '2.3';
+export const ENGINE_VERSION = '2.5';
 
 const clamp = (x, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, x));
 const smoothstep = (a, b, x) => { const t = clamp((x - a) / (b - a)); return t * t * (3 - 2 * t); };
@@ -562,6 +562,124 @@ function paintGuide(L, height, mapped, profile, lo, span, hlo, hspan, n) {
   return depth;
 }
 
+// Pure un-inverted elevation for directional cast shadows (never mixed with albedo luminance).
+function uninvertElevation(height, L, lo, span, profile, n) {
+  const total = height.length;
+  const local = blur(height, n, Math.max(3, Math.round(n / 24)));
+  const fgPos = new Uint8Array(total), fgNeg = new Uint8Array(total);
+  let sumL = 0, sumH = 0, product = 0;
+  const hasLight = span >= 0.001;
+  for (let i = 0; i < total; i++) {
+    if (height[i] >= local[i] - 0.075) fgPos[i] = 1;
+    if (height[i] <= local[i] + 0.075) fgNeg[i] = 1;
+    if (hasLight && profile === 'stone') {
+      const l = clamp((L[i] - lo) / span);
+      sumL += l; sumH += height[i]; product += l * height[i];
+    }
+  }
+  const inverted = (hasWeb(fgPos, n) && !hasWeb(fgNeg, n)) ||
+    (hasLight && profile === 'stone' && product < sumL * sumH / total);
+  if (!inverted) return height;
+  const out = new Float32Array(total);
+  for (let i = 0; i < total; i++) out[i] = 1 - height[i];
+  return out;
+}
+
+// Light periodic morphological cleanup on split sub-ramps (stone/metal) to drop 1-2 px fractal
+// micro-islands and wispy peninsulas before block shading, brushstrokes, and ink.
+function cleanSubRampMask(groups, band, n, levels, tops, joints, profile) {
+  const total = n * n, mask = n - 1;
+  const at = (x, y) => (y & mask) * n + (x & mask);
+  const oldGroups = groups.slice(), oldBand = band.slice();
+  const bin = new Uint8Array(total);
+  for (let i = 0; i < total; i++) bin[i] = groups[i] === levels ? 1 : 0;
+
+  const crossMorph = (src, dilate) => {
+    const out = new Uint8Array(total);
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+      const i = y * n + x;
+      const c = src[i], l = src[at(x - 1, y)], r = src[at(x + 1, y)], u = src[at(x, y - 1)], d = src[at(x, y + 1)];
+      out[i] = dilate ? (c | l | r | u | d) : (c & l & r & u & d);
+    }
+    return out;
+  };
+
+  const majorityPass = (src, pruneSpurs) => {
+    const out = src.slice();
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+      const i = y * n + x, v = src[i];
+      let opp = 0, cardOpp = 0;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        if (!dx && !dy) continue;
+        if (src[at(x + dx, y + dy)] !== v) {
+          opp++;
+          if (!dx || !dy) cardOpp++;
+        }
+      }
+      if (opp >= 6 || (pruneSpurs && cardOpp >= 3 && opp >= 5)) out[i] = v ^ 1;
+    }
+    return out;
+  };
+
+  let cur = bin;
+  if (profile === 'metal') {
+    // Opening then closing with a periodic radius-1 cross kernel, followed by majority smoothing.
+    cur = crossMorph(crossMorph(cur, 0), 1);
+    cur = crossMorph(crossMorph(cur, 1), 0);
+    cur = majorityPass(cur, true);
+  } else {
+    // Stone: gentle majority/spur pruning preserves narrow 2-3 px moss crevices while removing photo noise.
+    cur = majorityPass(cur, true);
+    cur = majorityPass(cur, false);
+  }
+
+  // Sweep residual 1-2 px disconnected micro-islands of either sub-ramp.
+  const maxIsland = Math.max(2, Math.round((profile === 'metal' ? 5 : 4) * (n / 256) ** 2));
+  const seen = new Uint8Array(total), queue = new Int32Array(total);
+  const d4x = [-1, 1, 0, 0], d4y = [0, 0, -1, 1];
+  for (let start = 0; start < total; start++) {
+    if (seen[start]) continue;
+    const v = cur[start];
+    let size = 1;
+    seen[start] = 1; queue[0] = start;
+    for (let head = 0; head < size; head++) {
+      const i = queue[head], x = i & mask, y = (i - x) / n;
+      for (let k = 0; k < 4; k++) {
+        const q = at(x + d4x[k], y + d4y[k]);
+        if (!seen[q] && cur[q] === v) { seen[q] = 1; queue[size++] = q; }
+      }
+    }
+    if (size <= maxIsland) for (let k = 0; k < size; k++) cur[queue[k]] = v ^ 1;
+  }
+
+  for (let i = 0; i < total; i++) {
+    if (joints?.[i] === 2) continue;
+    groups[i] = cur[i] ? levels : 0;
+  }
+
+  // Recalculate band[i] from neighbors already belonging to the new sub-ramp (crucial when t scales differ).
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    const i = y * n + x, g = groups[i];
+    if (g === oldGroups[i]) continue;
+    let sum = 0, count = 0;
+    for (let rad = 1; rad <= 3 && !count; rad++) {
+      for (let dy = -rad; dy <= rad; dy++) for (let dx = -rad; dx <= rad; dx++) {
+        if (!dx && !dy) continue;
+        const q = at(x + dx, y + dy);
+        if (oldGroups[q] === g && joints?.[q] !== 2) { sum += oldBand[q]; count++; }
+      }
+      if (!count) {
+        for (let dy = -rad; dy <= rad; dy++) for (let dx = -rad; dx <= rad; dx++) {
+          if (!dx && !dy) continue;
+          const q = at(x + dx, y + dy);
+          if (oldGroups[q] === g) { sum += oldBand[q]; count++; }
+        }
+      }
+    }
+    band[i] = clamp(count ? sum / count : 0.5 * tops[g], 0, tops[g]);
+  }
+}
+
 // With no displacement map, a white mortar line can masquerade as a raised brick.
 // Compare narrow peaks and valleys, not the overall brightness of the photograph.
 function brightMortar(guide, n) {
@@ -622,7 +740,8 @@ function shadeBlocks(surface, strength, profile, hasElevation, hspan) {
     }
   }
 
-  const tints = [0];
+  const tints = [0], blockSizes = [0];
+  const accent = new Float32Array(total).fill(1);
   let nextId = 0;
   const stepLimit = flatHeight ? 0.11 : 0.19;
   for (let start = 0; start < total; start++) {
@@ -678,7 +797,8 @@ function shadeBlocks(surface, strength, profile, hasElevation, hspan) {
     const rawMean = mean / size;
     // Leave headroom for both light and shadow on otherwise clipped faces.
     mean = clamp(rawMean, 0.27 * top, 0.84 * top);
-    // Deterministic per-block tonal tint (±7%) derived from unwrapped geometry so wrapped pieces stay intact.
+    // Deterministic per-block tonal tint (±7%) and detail budget accent derived from unwrapped
+    // geometry (size, bw, bh, cx - x0, cy - y0, rawMean) so periodic translation stays exact.
     const bw = wrapX ? 0 : x1 - x0, bh = wrapY ? 0 : y1 - y0;
     const rx = wrapX ? 0 : Math.round((cx - x0) * 16), ry = wrapY ? 0 : Math.round((cy - y0) * 16);
     let h = Math.imul(size, 0x9e3779b1) ^ Math.imul(bw, 0x85ebca6b) ^ Math.imul(bh, 0xc2b2ae35) ^
@@ -686,9 +806,20 @@ function shadeBlocks(surface, strength, profile, hasElevation, hspan) {
     h = Math.imul(h ^ (h >>> 16), 0x7feb352d);
     h = Math.imul(h ^ (h >>> 15), 0x846ca68b);
     const tint = (((h ^ (h >>> 16)) >>> 0) / 4294967296 - 0.5) * 0.14;
+    let ha = Math.imul(h ^ 0x517cc1b7, 0x27d4eb2f);
+    ha = Math.imul(ha ^ (ha >>> 15), 0x85ebca6b);
+    const uAccent = ((ha ^ (ha >>> 16)) >>> 0) / 4294967296;
+    // ~62% calmer rest zones (0.38..0.52), ~38% hero accent blocks (0.92..1.18).
+    const blockAccent = uAccent < 0.62
+      ? 0.38 + (uAccent / 0.62) * 0.14
+      : 0.92 + ((uAccent - 0.62) / 0.38) * 0.26;
+    const slopeGain = 0.46 + 0.54 * blockAccent;
+    const bevelGain = 0.35 + 0.65 * blockAccent;
     tints[id] = tint;
+    blockSizes[id] = size;
     for (let k = 0; k < size; k++) {
       const i = queue[k], x = i & mask, y = (i - x) / n;
+      accent[i] = blockAccent;
       const nx = depth(at(x + reach, y)) - depth(at(x - reach, y));
       const ny = depth(at(x, y + reach)) - depth(at(x, y - reach));
       const norm = Math.max(reach, Math.hypot(nx, ny));
@@ -697,19 +828,22 @@ function shadeBlocks(surface, strength, profile, hasElevation, hspan) {
       const edge = 1 - smoothstep(0.04, 0.72, (distance[i] - 0.5) / radius);
       const rimBounce = 1 - smoothstep(0.0, 0.36, (distance[i] - 0.5) / radius);
       const bounce = 0.055 * rimBounce * clamp((-0.28 * nx - 0.96 * ny) / norm);
-      const light = 0.135 * slope + 0.19 * edge * bevel + 0.035 - 0.064 * edge + bounce + tints[id];
+      const light = 0.135 * slopeGain * slope + 0.19 * bevelGain * edge * bevel +
+        0.035 * blockAccent - 0.064 * bevelGain * edge + bounce * bevelGain + tints[id];
       band[i] = clamp(band[i] + strength * (light * top + 0.27 * (mean - band[i])), 0, top);
     }
   }
   surface.blocks = label;
+  surface.blockSizes = blockSizes;
+  surface.accent = accent;
 }
 
 // Each mark has one pigment pickup, a pair of curved half-paths and a tapered
 // footprint. Lay down the broad masses in calm areas first, then shorter, drier
 // accents concentrated near edges and high tangent curvature.
-function paintStrokes({ n, guide, band, groups, tops, joints }, source, planes, flow, strength, axis, grain) {
+function paintStrokes({ n, guide, band, groups, tops, joints, accent }, source, planes, flow, strength, axis, grain, profile) {
   const total = band.length, mask = n - 1, scale = Math.max(0.56, n / 256);
-  const fiber = axis ? grain / 100 : 0;
+  const fiber = axis ? grain / 100 : 0, wood = profile === 'wood';
   const at = (x, y) => (y & mask) * n + (x & mask);
   const [L, A, B] = planes;
   // Periodic detail map: OKLab/guide edge gradient + sign-invariant tangent curvature (double-angle).
@@ -752,23 +886,25 @@ function paintStrokes({ n, guide, band, groups, tops, joints }, source, planes, 
       const x0 = Math.floor((cell % cells + random()) * n / cells);
       const y0 = Math.floor((Math.floor(cell / cells) + random()) * n / cells);
       const i = at(x0, y0), top = tops[groups[i]], base = source[i];
+      const acc = accent ? accent[i] : 1;
       const rRad = random(), rLen = random();
       const tilt = random() - 0.5, bend = (random() - 0.5) * 0.09;
-      const load = (random() - 0.48) * (fine ? 3.5 : 2.5) * Math.min(1, top / 6);
+      const load = (random() - 0.48) * (fine ? 3.5 : 2.5) * Math.min(1, top / 6) * Math.max(0.38, acc);
       const dry = random(), slant = random() - 0.5, gate = random();
       if (joints?.[i] === 2) continue;
       if (!fine && detail[i] > 0.46 + 0.18 * gate) continue;
-      if (fine && detail[i] < 0.22 + 0.18 * gate) continue;
-      const radius = scale * (fine ? 1.05 : 2.65 * (1.06 - 0.28 * detail[i])) * (0.7 + rRad * 0.6) * (1 - 0.36 * fiber);
-      const length = scale * (fine ? 5.6 : 10.5) * (0.7 + rLen * 0.65) * (1 + 0.7 * fiber);
+      const fineBudget = fine && acc < 0.75 ? (0.75 - acc) * 0.48 : 0;
+      if (fine && detail[i] < 0.22 + 0.18 * gate + fineBudget) continue;
+      const radius = scale * (fine ? 1.05 : 2.65 * (1.06 - 0.28 * detail[i])) * (0.7 + rRad * 0.6) * (1 - (wood ? 0.18 : 0.36) * fiber);
+      const length = scale * (fine ? 5.6 : 10.5) * (0.7 + rLen * 0.65) * (1 + (wood ? 0.85 : 0.7) * fiber);
       let count = 0;
       const freeAngle = -0.38 + drift(x0 * 8 / n, y0 * 8 / n) * 1.45;
-      const angle = (axis === 'y' ? Math.PI / 2 : 0) + freeAngle * (1 - fiber);
-      const trust = flow.coherence[i] * (1 - 0.66 * fiber);
+      const angle = (axis === 'y' ? Math.PI / 2 : 0) + freeAngle * (1 - (wood ? 0.62 : 1) * fiber);
+      const trust = flow.coherence[i] * (1 - (wood ? 0.24 : 0.66) * fiber);
       let ax = Math.cos(angle), ay = Math.sin(angle);
       const sign = ax * flow.tx[i] + ay * flow.ty[i] < 0 ? -1 : 1;
       ax += (flow.tx[i] * sign - ax) * trust; ay += (flow.ty[i] * sign - ay) * trust;
-      const turn = tilt * (0.76 - 0.56 * trust) * (1 - fiber), inv = 1 / Math.sqrt((ax * ax + ay * ay) * (1 + turn * turn));
+      const turn = tilt * (0.76 - 0.56 * trust) * (1 - (wood ? 0.55 : 1) * fiber), inv = 1 / Math.sqrt((ax * ax + ay * ay) * (1 + turn * turn));
       const vx = (ax - ay * turn) * inv, vy = (ay + ax * turn) * inv;
       for (const side of [-1, 1]) {
         let x = x0, y = y0, tx = vx * side, ty = vy * side;
@@ -780,7 +916,7 @@ function paintStrokes({ n, guide, band, groups, tops, joints }, source, planes, 
           // Resolve the sign ambiguity of the tensor at every step; momentum limits tight turns.
           const dir = flow.tx[p] * tx + flow.ty[p] * ty < 0 ? -1 : 1;
           const follow = (flow.ty[p] * tx - flow.tx[p] * ty) * dir * flow.coherence[p];
-          const steer = (1 - fiber) * (clamp(follow * 0.4, -0.18, 0.18) + bend * side / scale);
+          const steer = (1 - (wood ? 0.42 : 1) * fiber) * (clamp(follow * 0.4, -0.18, 0.18) + bend * side / scale);
           const norm = 1 / Math.sqrt(1 + steer * steer), nx = (tx - steer * ty) * norm;
           ty = (ty + steer * tx) * norm; tx = nx;
           const t = s / steps, pressure = 1 - smoothstep(side < 0 ? 0.48 : 0.08, 1, t);
@@ -816,9 +952,193 @@ function paintStrokes({ n, guide, band, groups, tops, joints }, source, planes, 
   for (let i = 0; i < total; i++) band[i] = source[i] + strength * (band[i] - source[i]);
 }
 
+// Short boundary overpainting across split sub-ramps: tapered moss tufts creeping 2-4 px over
+// lower stone edges/crevices, and crisp 1-3 px flow-following transition flakes on rusted metal.
+function overpaintBoundaries({ n, guide, band, groups, tops, joints, blocks, blockSizes }, base, flow, strength, profile, levels) {
+  const total = band.length, mask = n - 1, scale = Math.max(0.56, n / 256);
+  const at = (x, y) => (y & mask) * n + (x & mask);
+  const origGroups = groups.slice(), origBand = band.slice();
+  const clump = periodicNoise(Math.min(n / 4, 32), 0x6f2d);
+  let seed = 0x51a7c3d9;
+  const random = () => {
+    seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5;
+    return (seed >>> 0) / 4294967296;
+  };
+  const d4x = [-1, 1, 0, 0], d4y = [0, 0, -1, 1];
+
+  if (profile === 'stone') {
+    const minStoneSize = Math.max(40, Math.round(total / 850));
+    const invTop = tops[levels];
+    // Space moss cushions across coarse border cells so they form organic creeping pads instead of dense 1px fringes.
+    const cellSpan = Math.max(3, Math.round(4.5 * scale));
+    const cells = Math.max(8, Math.round(n / cellSpan));
+    const placed = new Uint8Array(total);
+    for (let cy = 0; cy < cells; cy++) for (let cx = 0; cx < cells; cx++) {
+      const xStart = Math.floor(cx * n / cells), xEnd = Math.floor((cx + 1) * n / cells);
+      const yStart = Math.floor(cy * n / cells), yEnd = Math.floor((cy + 1) * n / cells);
+      const rGate = random(), rW = random(), rH = random(), rTilt = random(), rShade = random(), rAsym = random();
+      let bestI = -1, bestScore = -Infinity, bestNx = 0, bestNy = 0;
+      for (let y0 = yStart; y0 < yEnd; y0++) for (let x0 = xStart; x0 < xEnd; x0++) {
+        const i = at(x0, y0);
+        if (origGroups[i] !== levels || joints?.[i] === 2) continue;
+        let nx = 0, ny = 0;
+        for (let k = 0; k < 4; k++) {
+          const q = at(x0 + d4x[k], y0 + d4y[k]);
+          if (origGroups[q] === 0 && joints?.[q] !== 2) { nx += d4x[k]; ny += d4y[k]; }
+        }
+        if (!nx && !ny) continue;
+        // Prefer lower, clumped spots with clear stone contact.
+        const score = (1 - guide[i]) * 2 + (Math.abs(nx) + Math.abs(ny)) * 0.25 + random() * 0.35;
+        if (score > bestScore) { bestScore = score; bestI = i; bestNx = nx; bestNy = ny; }
+      }
+      if (bestI < 0) continue;
+      const x0 = bestI & mask, y0 = (bestI - x0) / n;
+      // Avoid touching an already stamped neighbor tuft so cushions stay distinct and breathable.
+      let crowded = false;
+      const minGap = Math.max(2, Math.round(2.2 * scale));
+      for (let oy = -minGap; oy <= minGap && !crowded; oy++) for (let ox = -minGap; ox <= minGap; ox++) {
+        if (placed[at(x0 + ox, y0 + oy)]) crowded = true;
+      }
+      if (crowded) continue;
+      const cluster = smoothstep(-0.22, 0.35, clump(x0 * Math.min(n / 4, 32) / n, y0 * Math.min(n / 4, 32) / n));
+      const lowBias = 1 - smoothstep(0.32, 0.72, guide[bestI]);
+      const prob = strength * (0.34 + 0.56 * cluster) * (0.55 + 0.45 * lowBias);
+      if (rGate > prob) continue;
+
+      placed[bestI] = 1;
+      const invNorm = 1 / Math.hypot(bestNx, bestNy);
+      const nx = bestNx * invNorm, ny = bestNy * invNorm;
+      // Slight angular tilt guided gently by local contour tangent.
+      const tiltAng = (rTilt - 0.5) * 0.55;
+      const ca = Math.cos(tiltAng), sa = Math.sin(tiltAng);
+      const vx = nx * ca - ny * sa, vy = nx * sa + ny * ca;
+      const tx = -vy, ty = vx;
+
+      // Rounded cushion proportions: wider along the stone edge than deep, avoiding skinny 1px needles.
+      const halfW = (1.55 + 1.15 * rW) * scale * (0.75 + 0.25 * strength);
+      const reach = (1.45 + 1.25 * rH) * scale * (0.7 + 0.3 * strength);
+      const skew = (rAsym - 0.5) * 0.75 * scale;
+      const baseTone = origBand[bestI];
+      const padLit = clamp((-0.56 * vx - 0.83 * vy) * 0.5 + 0.5);
+      const ext = Math.ceil(Math.max(halfW + Math.abs(skew), reach) + 1);
+      const boxW = ext * 2 + 1;
+      const cand = new Uint8Array(boxW * boxW);
+      const toneBox = new Float32Array(boxW * boxW);
+      const qx = new Int16Array(boxW * boxW), qy = new Int16Array(boxW * boxW);
+      let qLen = 0;
+
+      for (let oy = -ext; oy <= ext; oy++) for (let ox = -ext; ox <= ext; ox++) {
+        const q = at(x0 + ox, y0 + oy);
+        if (origGroups[q] !== 0 || joints?.[q] === 2) continue;
+        if (blocks && blockSizes && blocks[q] > 0 && blockSizes[blocks[q]] < minStoneSize) continue;
+        if (guide[q] > 0.72 || guide[q] - guide[bestI] > 0.45) continue;
+        const v = ox * vx + oy * vy;
+        const u = ox * tx + oy * ty - skew * smoothstep(0, reach, v);
+        if (v < -0.35 || v > reach + 0.35) continue;
+        const dist = Math.hypot(u / halfW, Math.max(0, v) / reach);
+        if (dist > 1.0) continue;
+        const bIdx = (oy + ext) * boxW + (ox + ext);
+        cand[bIdx] = 1;
+        const puff = (1 - dist) * 0.65 * padLit - smoothstep(0.55, 1.0, dist) * 0.45;
+        toneBox[bIdx] = clamp(baseTone + (rShade - 0.42) * 0.85 + puff, 0, invTop);
+        // Seed BFS from stone pixels adjacent to existing moss so growth direction never creates scan-order bias.
+        let touchesMoss = false;
+        for (let k = 0; k < 4; k++) {
+          if (origGroups[at(x0 + ox + d4x[k], y0 + oy + d4y[k])] === levels) { touchesMoss = true; break; }
+        }
+        if (touchesMoss) { cand[bIdx] = 2; qx[qLen] = ox; qy[qLen] = oy; qLen++; }
+      }
+      for (let head = 0; head < qLen; head++) {
+        const ox = qx[head], oy = qy[head];
+        const q = at(x0 + ox, y0 + oy), tone = toneBox[(oy + ext) * boxW + (ox + ext)];
+        groups[q] = levels;
+        band[q] = tone;
+        base[q] = tone;
+        for (let k = 0; k < 4; k++) {
+          const nx1 = ox + d4x[k], ny1 = oy + d4y[k];
+          if (nx1 < -ext || nx1 > ext || ny1 < -ext || ny1 > ext) continue;
+          const nIdx = (ny1 + ext) * boxW + (nx1 + ext);
+          if (cand[nIdx] === 1) { cand[nIdx] = 2; qx[qLen] = nx1; qy[qLen] = ny1; qLen++; }
+        }
+      }
+    }
+  } else if (profile === 'metal') {
+    const maxLen = Math.max(1, Math.round(3 * scale));
+    for (let y0 = 0; y0 < n; y0++) for (let x0 = 0; x0 < n; x0++) {
+      const i = y0 * n + x0;
+      if (joints?.[i] === 2) continue;
+      const g = origGroups[i];
+      let onEdge = false;
+      for (let k = 0; k < 4; k++) {
+        if (origGroups[at(x0 + d4x[k], y0 + d4y[k])] !== g) { onEdge = true; break; }
+      }
+      if (!onEdge) continue;
+      const rGate = random(), rLen = random(), rShade = random();
+      const cluster = smoothstep(-0.3, 0.3, clump(x0 * Math.min(n / 4, 32) / n, y0 * Math.min(n / 4, 32) / n));
+      if (rGate > strength * (0.28 + 0.42 * cluster)) continue;
+      const tx0 = flow.tx[i], ty0 = flow.ty[i];
+      // Follow the local tangent flow strictly: only cross where flow actually enters the neighbor group.
+      let crossDir = 0;
+      for (const dir of [1, -1]) {
+        const q1 = at(Math.round(x0 + dir * tx0), Math.round(y0 + dir * ty0));
+        if (origGroups[q1] !== g && joints?.[q1] !== 2) { crossDir = dir; break; }
+      }
+      if (!crossDir) continue;
+      const invTop = tops[g], baseTone = origBand[i];
+      const len = clamp(Math.round((1 + 2 * rLen) * scale * (0.65 + 0.35 * strength)), 1, maxLen);
+      let x = x0, y = y0, dx = tx0 * crossDir, dy = ty0 * crossDir;
+      for (let s = 1; s <= len; s++) {
+        x += dx; y += dy;
+        const q = at(Math.round(x), Math.round(y));
+        if (origGroups[q] === g || joints?.[q] === 2) break;
+        const tone = clamp(baseTone + (rShade - 0.5) * 0.9 - 0.2 * (s / len), 0, invTop);
+        groups[q] = g;
+        band[q] = tone;
+        base[q] = tone;
+        const sign = flow.tx[q] * dx + flow.ty[q] * dy < 0 ? -1 : 1;
+        dx = dx * 0.65 + flow.tx[q] * sign * 0.35;
+        dy = dy * 0.65 + flow.ty[q] * sign * 0.35;
+        const norm = Math.hypot(dx, dy) || 1;
+        dx /= norm; dy /= norm;
+      }
+    }
+  }
+}
+
+// Short periodic directional cast shadows ray-marched toward top-left light (-0.56, -0.83)
+// over pure un-inverted height, darkening only real steps without altering base or joints.
+function castShadows({ n, band, groups, tops, joints }, pureHeight, strength) {
+  const mask = n - 1, scale = Math.max(0.5, n / 256);
+  const maxSteps = Math.max(2, Math.round(5 * n / 256));
+  const hField = blur(pureHeight, n, 1);
+  const lx = -0.56, ly = -0.83, slopeTan = 0.04;
+  const depth = Math.min(1, Math.pow(strength, 0.72)) * 0.33;
+  const sample = (fx, fy) => {
+    const x0 = Math.floor(fx), y0 = Math.floor(fy), tx = fx - x0, ty = fy - y0;
+    const rx0 = x0 & mask, rx1 = (x0 + 1) & mask, ry0 = (y0 & mask) * n, ry1 = ((y0 + 1) & mask) * n;
+    return (hField[ry0 + rx0] * (1 - tx) + hField[ry0 + rx1] * tx) * (1 - ty) +
+           (hField[ry1 + rx0] * (1 - tx) + hField[ry1 + rx1] * tx) * ty;
+  };
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    const i = y * n + x;
+    if (joints?.[i] === 2) continue;
+    const h0 = hField[i];
+    let maxOccl = 0;
+    for (let s = 1; s <= maxSteps; s++) {
+      const rise = sample(x + lx * s, y + ly * s) - h0 - (slopeTan * s / scale);
+      if (rise > maxOccl) maxOccl = rise;
+    }
+    const occ = smoothstep(0.085, 0.32, maxOccl);
+    if (occ > 0) {
+      const top = tops[groups[i]];
+      band[i] = Math.max(0, band[i] - occ * depth * top);
+    }
+  }
+}
+
 // Trace only local maxima across a real edge. Pressure varies more slowly than
 // the tip's sideways wobble; shadow contours and broken lit lips are asymmetric.
-function drawInk({ n, guide, band, groups, tops, joints, blocks }, base, strength) {
+function drawInk({ n, guide, band, groups, tops, joints, blocks, accent }, base, strength, profile) {
   const total = band.length, mask = n - 1, scale = Math.max(0.7, n / 256), radius = Math.ceil(2 * scale);
   const at = (x, y) => (y & mask) * n + (x & mask);
   const steps = Math.min(n / 2, 64), warpFreq = Math.min(n / 4, 16);
@@ -826,7 +1146,7 @@ function drawInk({ n, guide, band, groups, tops, joints, blocks }, base, strengt
   const warpX = periodicNoise(warpFreq, 0x6a31), warpY = periodicNoise(warpFreq, 0x9b53);
   const warpAmp = 1.05 * scale;
   const normBase = new Float32Array(total);
-  for (let i = 0; i < total; i++) normBase[i] = base[i] / tops[groups[i]];
+  for (let i = 0; i < total; i++) normBase[i] = clamp(base[i] / tops[groups[i]]);
   const sampleField = (arr, fx, fy) => {
     const x0 = Math.floor(fx), y0 = Math.floor(fy), tx = fx - x0, ty = fy - y0;
     const rx0 = x0 & mask, rx1 = (x0 + 1) & mask, ry0 = (y0 & mask) * n, ry1 = ((y0 + 1) & mask) * n;
@@ -909,9 +1229,36 @@ function drawInk({ n, guide, band, groups, tops, joints, blocks }, base, strengt
       else if (strong) strongLink[i] = 1;
     }
   }
+  // Drop short disconnected micro-scratches (especially floating lint inside wood planks)
+  // while preserving continuous contours and marks attached to joints.
+  const minComp = profile === 'wood' ? Math.max(5, Math.round(7 * scale)) : Math.max(3, Math.round(3.5 * scale));
+  const seenInk = new Uint8Array(total), inkQueue = new Int32Array(total);
+  for (let start = 0; start < total; start++) {
+    if (dark[start] <= 0.08 || seenInk[start]) continue;
+    let size = 1, maxD = dark[start], nearJoint = false;
+    seenInk[start] = 1; inkQueue[0] = start;
+    for (let head = 0; head < size; head++) {
+      const i = inkQueue[head], x = i & mask, y = (i - x) / n;
+      for (let oy = -1; oy <= 1; oy++) for (let ox = -1; ox <= 1; ox++) {
+        if (!ox && !oy) continue;
+        const q = at(x + ox, y + oy);
+        if (joints?.[q] === 2) nearJoint = true;
+        if (!seenInk[q] && dark[q] > 0.08) {
+          seenInk[q] = 1; inkQueue[size++] = q;
+          if (dark[q] > maxD) maxD = dark[q];
+        }
+      }
+    }
+    if (!nearJoint && size < minComp && !(maxD >= 0.86 && size >= 4)) {
+      for (let k = 0; k < size; k++) { dark[inkQueue[k]] = 0; strongLink[inkQueue[k]] = 0; }
+    }
+  }
   for (let i = 0; i < total; i++) if (joints?.[i] !== 2) {
     const top = tops[groups[i]];
-    let next = clamp(band[i] + strength * top * (0.24 * gleam[i] - 0.34 * dark[i]), 0, top);
+    const acc = accent ? accent[i] : 1;
+    const gleamScale = Math.max(0.38, acc);
+    const darkScale = 0.72 + 0.28 * acc;
+    let next = clamp(band[i] + strength * top * (0.24 * gleamScale * gleam[i] - 0.34 * darkScale * dark[i]), 0, top);
     // Lock continuous strong dark ink strokes to an integer tone and protect them from clean/dither.
     if (strongLink[i] && dark[i] >= 0.55 && strength * dark[i] >= 0.35 && dark[i] > gleam[i]) {
       next = Math.round(next);
@@ -976,8 +1323,9 @@ export function stylize(rgba, heightRgba, input) {
     let rx = radius, ry = radius;
     if (grain > 0) {
       axis = recipe.grainAxis === 'auto' ? grainAxis(planes[0], w) : recipe.grainAxis;
-      const long = Math.max(radius, Math.round(radius * (1 + 4 * grain / 100)));
-      const short = Math.max(1, Math.round(radius * (1 - 0.8 * grain / 100)));
+      const woodPaint = painting && profile === 'wood';
+      const long = Math.max(radius, Math.round(radius * (1 + (woodPaint ? 1.05 : 4) * grain / 100)));
+      const short = Math.max(1, Math.round(radius * (1 - (woodPaint ? 0.38 : 0.8) * grain / 100)));
       if (axis === 'x') { rx = long; ry = short; } else { rx = short; ry = long; }
     }
     planes = simplifyPlanes(planes, w, rx, ry, fidelity).map(p => down2(p, n));
@@ -992,6 +1340,8 @@ export function stylize(rgba, heightRgba, input) {
   const guide = painting ? paintGuide(L, height, Boolean(elevation), profile, lo, span, hlo, hspan, n) : null;
   const shadow = ao > 0 ? ambientOcclusion(height, n, hspan) : null;
   for (let i = 0; i < total; i++) height[i] = clamp((height[i] - hlo) / hspan);
+  const pureHeight = painting && Boolean(elevation) && hspan >= 0.04 && recipe.volume > 0
+    ? uninvertElevation(height, L, lo, span, profile, n) : null;
   const form = blur(height, n, 1), macro = blur(form, n, Math.max(2, Math.round(n / 64)));
   const band = new Float32Array(total), groups = new Uint8Array(total);
   const indices = new Uint8Array(total);
@@ -1043,11 +1393,16 @@ export function stylize(rgba, heightRgba, input) {
   }
   if (painting) {
     if (recipe.ink > 0 && !joints) joints = new Uint8Array(total);
-    const surface = { n, guide, band, groups, tops, joints, blocks: null };
+    if (split) cleanSubRampMask(groups, band, n, levels, tops, joints, profile);
+    const surface = { n, guide, band, groups, tops, joints, blocks: null, blockSizes: null, accent: null };
     if (recipe.volume > 0) shadeBlocks(surface, recipe.volume / 100, profile, Boolean(elevation), hspan);
-    const base = recipe.strokes > 0 ? band.slice() : band;
-    if (recipe.strokes > 0) paintStrokes(surface, base, planes, flow, recipe.strokes / 100, axis, grain);
-    if (recipe.ink > 0) drawInk(surface, base, recipe.ink / 100);
+    const base = recipe.strokes > 0 || (recipe.ink > 0 && Boolean(pureHeight)) ? band.slice() : band;
+    if (recipe.strokes > 0) {
+      paintStrokes(surface, base, planes, flow, recipe.strokes / 100, axis, grain, profile);
+      if (split) overpaintBoundaries(surface, base, flow, recipe.strokes / 100, profile, levels);
+    }
+    if (recipe.volume > 0 && pureHeight) castShadows(surface, pureHeight, recipe.volume / 100);
+    if (recipe.ink > 0) drawInk(surface, base, recipe.ink / 100, profile);
     for (let i = 0; i < total; i++) indices[i] = groups[i] + Math.round(band[i]);
   }
   // Clean isolated clusters before dithering, never erase the intentional hatch.

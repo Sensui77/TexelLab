@@ -318,4 +318,49 @@ function checkEffects() {
     assert(painted.every((v, i) => v < count && (v < mid) === (i % n < n / 2)), 'Paint escaped its sub-ramp');
   }
   console.log('PASS all 8..16 ramp sizes, including odd split ramps');
+
+  // 1. Directional cast shadows: real height step casts shadow to bottom-right (away from top-left light),
+  //    never on top-left side, and never from flat height or dark albedo blotches alone.
+  const midGrey = scan((x, y) => ((x + y) & 1) ? 140 : 142);
+  const pitStep = scan((x, y) => x >= 32 && x < 96 && y >= 32 && y < 96 ? 40 : 220);
+  const castWithH = run(midGrey, pitStep, { volume: 100 });
+  const castFlatH = run(pitStep, flat, { volume: 100 });
+  // Inside the pit near top-left wall (33, 33) receives cast shadow from the raised ledge; near bottom-right (94, 94) does not.
+  assert(castWithH[33 * n + 33] < castWithH[94 * n + 94], 'Cast shadow did not darken lee side of height step');
+  // Flat height map: dark albedo pit must not cast a lee-side shadow (top-left stays brighter than bottom-right).
+  assert(castFlatH[33 * n + 33] >= castFlatH[94 * n + 94], 'Flat height triggered false cast shadow from dark albedo');
+  // 2. Morphological sub-ramp cleanup removes 1px noise speckles and recalculates tone in the new sub-ramp.
+  const noisyRust = scan((x, y) => {
+    const isSpeck = Math.abs(x - 24) < 0.6 && Math.abs(y - 24) < 0.6;
+    return (x < n / 2 && !isSpeck) ? 50 : [230, 80, 10, 255];
+  });
+  const cleanedMetal = run(noisyRust, null, { profile: 'metal', palette: metal, splitAt: 6, volume: 50 });
+  assert(cleanedMetal[24 * n + 24] < 6, 'Morphological cleanup did not absorb 1px rust micro-island');
+  // 3. Overpainting across sub-ramps on stone (tapered moss tufts) and curved metal (flow flakes) with odd splitAt.
+  const stonePreset = presets.find(r => r.id === 'stone');
+  const { palette: oddStone, splitAt: oddMid } = resizePalette(stonePreset, 15);
+  const mossyEdge = scan((x, y) => y < 44 ? [55, 88, 30, 255] : [135, 132, 124, 255]);
+  const mossyH = scan((x, y) => y < 44 ? 60 : Math.min(230, 75 + (y - 44) * 5));
+  const stoneNoStroke = run(mossyEdge, mossyH, { profile: 'stone', palette: oddStone, splitAt: oddMid, volume: 60 });
+  const stoneWithStroke = run(mossyEdge, mossyH, { profile: 'stone', palette: oddStone, splitAt: oddMid, volume: 60, strokes: 100 });
+  assert(stoneWithStroke.every(v => v < oddStone.length), 'Stone overpaint exceeded odd splitAt palette bounds');
+  let mossInvaded = 0;
+  for (let i = 0; i < stoneWithStroke.length; i++) if (stoneNoStroke[i] < oddMid && stoneWithStroke[i] >= oddMid) mossInvaded++;
+  assert(mossInvaded > 0, 'Stone moss overpainting did not advance across boundary');
+  const wavyRust = scan((x, y) => {
+    const streak = 24 * Math.sin(x * Math.PI / 4);
+    const wave = x + 12 * Math.sin(y * Math.PI / 16);
+    return ((wave + n) % n) < n / 2 ? Math.round(60 + streak) : [Math.round(215 + streak * 0.5), 80, 12, 255];
+  });
+  const { palette: oddMetal, splitAt: oddMetalMid } = resizePalette(material, 13);
+  const metalNoStroke = run(wavyRust, null, { profile: 'metal', palette: oddMetal, splitAt: oddMetalMid, volume: 50 });
+  const metalWithStroke = run(wavyRust, null, { profile: 'metal', palette: oddMetal, splitAt: oddMetalMid, volume: 50, strokes: 100 });
+  assert(metalWithStroke.every(v => v < oddMetal.length), 'Metal overpaint exceeded odd splitAt palette bounds');
+  let metalCrossed = 0;
+  for (let i = 0; i < metalWithStroke.length; i++) if ((metalNoStroke[i] < oddMetalMid) !== (metalWithStroke[i] < oddMetalMid)) metalCrossed++;
+  assert(metalCrossed > 0, 'Metal boundary overpainting did not cross diagonal flow boundary');
+  // 4. Wood painting keeps dominant plank grain direction without barcode over-elongation.
+  const woodPlanks = run(flat, null, { profile: 'wood', grain: 85, grainAxis: 'y', strokes: 85, ink: 55 });
+  assert(flips(woodPlanks, 8, n) < 0.65 * flips(woodPlanks, 8, 1), 'Wood strokes lost dominant grain axis');
+  console.log('PASS detail budgeting, cast shadows, sub-ramp cleanup/overpainting and wood refinement');
 }

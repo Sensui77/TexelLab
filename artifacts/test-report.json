@@ -1,5 +1,5 @@
 {
-  "engine": "TexelLab 2.3",
+  "engine": "TexelLab 2.5",
   "tests": [
     {
       "material": "Tijolo aparente",
@@ -18,18 +18,18 @@
       "painting": {
         "strokes": {
           "amount": 90,
-          "changedPixels": 26748
+          "changedPixels": 22820
         },
         "ink": {
           "amount": 72,
-          "changedPixels": 11178
+          "changedPixels": 9425
         },
         "volume": {
           "amount": 78,
-          "changedPixels": 32400
+          "changedPixels": 32198
         }
       },
-      "sha256": "ae20870967c8e28e72e8f8897233da404bee106285b5aed49be9e32c11303251"
+      "sha256": "299435c05f4ff0da4b4773ec9200739daeb820289332144cd8c2134a145aa1d8"
     },
     {
       "material": "Pedra com musgo",
@@ -38,7 +38,7 @@
         256
       ],
       "zoom": 1,
-      "colors": 15,
+      "colors": 14,
       "sourceChecksum": "verified",
       "palette": "exact",
       "paletteLength": 16,
@@ -48,18 +48,18 @@
       "painting": {
         "strokes": {
           "amount": 74,
-          "changedPixels": 21611
+          "changedPixels": 20791
         },
         "ink": {
           "amount": 68,
-          "changedPixels": 12223
+          "changedPixels": 9635
         },
         "volume": {
           "amount": 92,
-          "changedPixels": 37493
+          "changedPixels": 42173
         }
       },
-      "sha256": "d0d45f15d9e48f18ceaf255698955ea3fa2a537515f2750a90ba02dfa26ad869"
+      "sha256": "7de6ae98d3ad555d3893aec749bda62f715a302f2a5aa29b8bda55d29dc5f7a1"
     },
     {
       "material": "Madeira rústica",
@@ -78,18 +78,18 @@
       "painting": {
         "strokes": {
           "amount": 81,
-          "changedPixels": 28400
+          "changedPixels": 30601
         },
         "ink": {
           "amount": 54,
-          "changedPixels": 6010
+          "changedPixels": 5108
         },
         "volume": {
           "amount": 58,
-          "changedPixels": 33547
+          "changedPixels": 30845
         }
       },
-      "sha256": "9587b12490080aaa8aaf4c4eb0a1350b97e470452627cd256b0238d1b8a22084"
+      "sha256": "1e69fd74f89becd53b2a200226a4106ba058bcd84ca7e232da6b92c97ca9b039"
     },
     {
       "material": "Azulejo floral",
@@ -108,18 +108,18 @@
       "painting": {
         "strokes": {
           "amount": 42,
-          "changedPixels": 2013
+          "changedPixels": 1499
         },
         "ink": {
           "amount": 50,
-          "changedPixels": 1673
+          "changedPixels": 1508
         },
         "volume": {
           "amount": 24,
-          "changedPixels": 2406
+          "changedPixels": 2068
         }
       },
-      "sha256": "72c5dc7b518eca4faf26efa8c3f50862e69df16f80478ab77c9d6076f82d7d73"
+      "sha256": "bc1ea0ca77ca955ffd0aab61e9e53717ad4bd623b02d56ee149fa3871a72cd34"
     },
     {
       "material": "Metal oxidado",
@@ -138,18 +138,18 @@
       "painting": {
         "strokes": {
           "amount": 68,
-          "changedPixels": 16605
+          "changedPixels": 16000
         },
         "ink": {
           "amount": 59,
-          "changedPixels": 6967
+          "changedPixels": 6214
         },
         "volume": {
           "amount": 41,
-          "changedPixels": 10035
+          "changedPixels": 13239
         }
       },
-      "sha256": "c5fb23159f8e0e56c96f238c071c7de8ac231cb70faf4e8edb4fbc9416f23a0d"
+      "sha256": "bf2549f350620f4da567b786e174892383fc225290a9d45509210a599d0587ee"
     },
     {
       "material": "Reboco antigo",
@@ -168,18 +168,18 @@
       "painting": {
         "strokes": {
           "amount": 46,
-          "changedPixels": 12419
+          "changedPixels": 12060
         },
         "ink": {
           "amount": 64,
-          "changedPixels": 1482
+          "changedPixels": 1446
         },
         "volume": {
           "amount": 32,
-          "changedPixels": 9515
+          "changedPixels": 10007
         }
       },
-      "sha256": "f58b8c3e7f1f72563d9e3325dbccb37412613386bbc3c6ac17a48f4660dc5a0c"
+      "sha256": "d332af918889372a373f03ff2503795b3c5977e8a49177402c473b25a46e457f"
     }
   ],
   "compatibility": [
