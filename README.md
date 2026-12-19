@@ -1,4 +1,4 @@
-# TexelLab 2.3
+# TexelLab 2.5
 
 Laboratório de texturas em React, TypeScript, Vite e Tailwind CSS. A interface, as fontes e os materiais são servidos localmente. Nenhum serviço de geração de imagens ou chave de API é necessário.
 
@@ -17,13 +17,13 @@ Abra **Tijolo aparente** e alterne **Pintura orgânica** em **Parâmetros**. Des
 
 Para comparar com o PNG exato da 2.2 sem alterar a receita, clique em **Original** sobre a foto e escolha uma versão anterior do TexelLab. Cada referência usa o recorte histórico do estudo. Para reproduzir qualquer uma das 18 receitas 2.0, 2.1 ou 2.2 bit a bit, use **Ajustes avançados > Carregar receita JSON** com o `recipe.json` correspondente.
 
-[Comparativo dos seis materiais: fotografia, 2.2 e 2.3](artifacts/v2.3-antes-depois.png)
+[Comparativo dos seis materiais: fotografia, 2.2 e 2.5](artifacts/v2.5-antes-depois.png)
 
 | Controle | Receita / CLI (0 a 100) | O que observar |
 | --- | --- | --- |
-| Pinceladas | `strokes` / `--strokes 90` | Duas camadas *coarse-to-fine* guiadas por um mapa periódico de detalhe (bordas OKLab/altura + curvatura das tangentes): gestos largos nas áreas calmas e acentos secos perto das quinas, sem migalhas de 1–2 px. Em madeira, segue os veios. |
-| Traço vivo | `ink` / `--ink 72` | Linha com leve *domain warp* periódico, peso variável, reforço em encontros de 2–3 blocos e reflexos curtos nas quinas iluminadas. Pontos 1×1 isolados são descartados e os contornos escuros mais fortes são travados contra dithering e limpeza. |
-| Volume por bloco | `volume` / `--volume 78` | Luz no alto à esquerda, luz rebatida sutil na borda inferior e variação determinística de tom (±7%) por peça a partir da geometria desembrulhada. Detecta automaticamente argamassa em teia invertida (pedra com musgo) e mapas quase planos (azulejos). |
+| Pinceladas | `strokes` / `--strokes 90` | Duas camadas *coarse-to-fine* guiadas por um mapa periódico de detalhe e moduladas pelo *detail budgeting* por bloco. Em `stone` e `metal`, almofadas orgânicas de musgo espaçadas na borda e lascas de transição (1–3 px seguindo `flow`) cruzam a fronteira entre sub-rampas. Em madeira, planos largos (~3:1) e gestos curvos guiados pelos veios reais. |
+| Traço vivo | `ink` / `--ink 72` | Linha com leve *domain warp* periódico, peso variável, reforço em encontros de 2–3 blocos e reflexos curtos modulados pelo acento de cada peça. Pontos 1×1 e micro-riscos desconectados curtos são descartados; contornos escuros fortes ficam travados contra dithering e limpeza. |
+| Volume por bloco | `volume` / `--volume 78` | Luz no alto à esquerda, limpeza morfológica de silhuetas em `stone`/`metal`, *detail budgeting* determinístico (~60% descanso, ~40% acento) invariante a translação periódica e sombras projetadas direcionais (*ray-march* sobre a altura pura desinvertida quando `hspan >= 0.04`). |
 
 ```sh
 node pipeline/cli.mjs --input public/materials/brick/original.jpg --height public/materials/brick/height.jpg --preset brick --strokes 90 --ink 72 --volume 78 --out pintura
@@ -55,7 +55,7 @@ Os campos `brush` e `ao` ausentes ou zerados não alteram a saída antiga. A ori
 
 ## Controles da 2.1
 
-A 2.1 acrescentou as seguintes etapas, mantidas na 2.3:
+A 2.1 acrescentou as seguintes etapas, mantidas na 2.5:
 
 | Controle | Receita / CLI | O que faz |
 | --- | --- | --- |

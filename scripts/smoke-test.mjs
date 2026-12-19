@@ -71,7 +71,7 @@ try {
   if (!process.env.BASE_URL) built = await preview({ preview: localServer, logLevel: 'error' });
   await page.goto(process.env.BASE_URL || built.resolvedUrls.local[0]);
   await page.waitForLoadState('networkidle');
-  assert.equal(await page.locator('.version').innerText(), 'v2.3');
+  assert.equal(await page.locator('.version').innerText(), 'v2.5');
   assert.equal(await page.locator('.material-card').count(), 6);
   await advanced();
   for (const m of materials) {
@@ -107,7 +107,7 @@ try {
     await reference.selectOption('original');
   }
   pass('Six real materials switch original, verified output, and every preset parameter');
-  pass('Reference picker shows exact 2.2 PNG bytes and master paint switch toggles and recovers 2.3');
+  pass('Reference picker shows exact 2.2 PNG bytes and master paint switch toggles and recovers 2.5');
   await advanced(page, false);
   await page.getByRole('button', { name: 'Abrir Tijolo aparente', exact: true }).click();
   const divider = page.getByRole('slider', { name: 'Divisor entre original e ilustrada' });
@@ -244,7 +244,7 @@ try {
   await page.waitForFunction(() => document.querySelector('.stage-image.pixelated').src.startsWith('data:image/png;base64,'));
   assert.equal(await page.locator('.stage-image.pixelated').getAttribute('src'), await bundled('brick', 'illustrated-2.2.png', 'image/png'));
   await page.getByRole('button', { name: 'Restaurar parâmetros', exact: true }).click();
-  pass('JSON import restores 2.0, 2.2 toggle parity, short ramps and 2.3 and rejects incompatible or invalid recipes');
+  pass('JSON import restores 2.0, 2.2 toggle parity, short ramps and 2.5 and rejects incompatible or invalid recipes');
 
   await page.getByRole('button', { name: 'Abrir Pedra com musgo', exact: true }).click();
   await countPicker.selectOption('15');
@@ -300,7 +300,7 @@ try {
   const report = JSON.parse(text(await download('test-report', page.getByRole('link', { name: 'Baixar relatório JSON' }), '.json')));
   assert.equal(report.tests.length, 6);
   assert(report.tests.every((t, i) => t.mosaic === '9 identical tiles' && t.oppositeEdges === (materials[i].seamless ? 'identical' : 'periodic')));
-  assert.equal(report.engine, 'TexelLab 2.3');
+  assert.equal(report.engine, 'TexelLab 2.5');
   for (const version of ['2.0', '2.1', '2.2'])
     assert.equal(report.compatibility.filter(t => t.recipe === version && t.pixels === 'identical' && t.png === 'identical').length, 6);
   await page.keyboard.press('Escape');
