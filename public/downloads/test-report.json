@@ -1,5 +1,5 @@
 {
-  "engine": "TexelLab 2.5",
+  "engine": "TexelLab 2.6",
   "tests": [
     {
       "material": "Tijolo aparente",
@@ -18,18 +18,18 @@
       "painting": {
         "strokes": {
           "amount": 90,
-          "changedPixels": 22820
+          "changedPixels": 22808
         },
         "ink": {
           "amount": 72,
-          "changedPixels": 9425
+          "changedPixels": 9443
         },
         "volume": {
           "amount": 78,
-          "changedPixels": 32198
+          "changedPixels": 32201
         }
       },
-      "sha256": "299435c05f4ff0da4b4773ec9200739daeb820289332144cd8c2134a145aa1d8"
+      "sha256": "57e5fbb853a26b6ebb40fd457f57c8d4ea5be7e9c871a7727a1d16c9286bb2da"
     },
     {
       "material": "Pedra com musgo",
@@ -48,18 +48,18 @@
       "painting": {
         "strokes": {
           "amount": 74,
-          "changedPixels": 20791
+          "changedPixels": 20743
         },
         "ink": {
           "amount": 68,
-          "changedPixels": 9635
+          "changedPixels": 9402
         },
         "volume": {
           "amount": 92,
-          "changedPixels": 42173
+          "changedPixels": 42182
         }
       },
-      "sha256": "7de6ae98d3ad555d3893aec749bda62f715a302f2a5aa29b8bda55d29dc5f7a1"
+      "sha256": "34a1ec645079f95c50759510018fdca3919521ae6b85f9373eb8b81b1562fc92"
     },
     {
       "material": "Madeira rústica",
@@ -78,18 +78,18 @@
       "painting": {
         "strokes": {
           "amount": 81,
-          "changedPixels": 30601
+          "changedPixels": 30526
         },
         "ink": {
           "amount": 54,
-          "changedPixels": 5108
+          "changedPixels": 5132
         },
         "volume": {
           "amount": 58,
-          "changedPixels": 30845
+          "changedPixels": 30797
         }
       },
-      "sha256": "1e69fd74f89becd53b2a200226a4106ba058bcd84ca7e232da6b92c97ca9b039"
+      "sha256": "5d0393e41bb52143e2ae1634071be44a30c4560ed339eac8d986b25dc7d4937a"
     },
     {
       "material": "Azulejo floral",
@@ -108,18 +108,18 @@
       "painting": {
         "strokes": {
           "amount": 42,
-          "changedPixels": 1499
+          "changedPixels": 1490
         },
         "ink": {
           "amount": 50,
-          "changedPixels": 1508
+          "changedPixels": 1598
         },
         "volume": {
           "amount": 24,
-          "changedPixels": 2068
+          "changedPixels": 2139
         }
       },
-      "sha256": "bc1ea0ca77ca955ffd0aab61e9e53717ad4bd623b02d56ee149fa3871a72cd34"
+      "sha256": "e81cfab7aa339537aeb92151455bfea85d76d535317fe1c419938d2d09a99882"
     },
     {
       "material": "Metal oxidado",
@@ -138,18 +138,18 @@
       "painting": {
         "strokes": {
           "amount": 68,
-          "changedPixels": 16000
+          "changedPixels": 15941
         },
         "ink": {
           "amount": 59,
-          "changedPixels": 6214
+          "changedPixels": 6195
         },
         "volume": {
           "amount": 41,
-          "changedPixels": 13239
+          "changedPixels": 13145
         }
       },
-      "sha256": "bf2549f350620f4da567b786e174892383fc225290a9d45509210a599d0587ee"
+      "sha256": "46edcf5829fe1eef807b07e42abc587017a52c6fcef6490321ae2b61c34385ea"
     },
     {
       "material": "Reboco antigo",
@@ -168,18 +168,18 @@
       "painting": {
         "strokes": {
           "amount": 46,
-          "changedPixels": 12060
+          "changedPixels": 12070
         },
         "ink": {
           "amount": 64,
-          "changedPixels": 1446
+          "changedPixels": 1426
         },
         "volume": {
           "amount": 32,
-          "changedPixels": 10007
+          "changedPixels": 10026
         }
       },
-      "sha256": "d332af918889372a373f03ff2503795b3c5977e8a49177402c473b25a46e457f"
+      "sha256": "2446b10498b15d62a0a2bebb755826277a8a7a920c16d9cf2a0efbc49bbea174"
     }
   ],
   "compatibility": [

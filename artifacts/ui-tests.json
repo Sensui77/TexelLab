@@ -2,7 +2,7 @@
   "passed": 21,
   "tests": [
     "Six real materials switch original, verified output, and every preset parameter",
-    "Reference picker shows exact 2.2 PNG bytes and master paint switch toggles and recovers 2.5",
+    "Reference picker shows exact 2.2 PNG bytes and master paint switch toggles and recovers 2.6",
     "Comparison divider works with pointer and keyboard",
     "Mosaic, isolated result, expanded view, and Escape",
     "Local axis, charcoal and ambient occlusion independently update the live pixels",
@@ -10,7 +10,7 @@
     "Edited 16-color ramp exported as exact PNG and standalone GPL",
     "Complete ZIP matches the PNG, GPL, all settings and each pixel of the seamless 3x3 mosaic",
     "Settings persist and reset restores the tested preset",
-    "JSON import restores 2.0, 2.2 toggle parity, short ramps and 2.5 and rejects incompatible or invalid recipes",
+    "JSON import restores 2.0, 2.2 toggle parity, short ramps and 2.6 and rejects incompatible or invalid recipes",
     "Odd two-material ramps keep both groups and the last editable swatch",
     "Crop picker, cropped comparison, and the 2x2 tile preset exported bit for bit",
     "Library search, category filters, original images, source credits, and the collection download",

@@ -1,5 +1,5 @@
 // Shared by the CLI and the browser worker. Missing paint controls always mean bypass.
-export const ENGINE_VERSION = '2.5';
+export const ENGINE_VERSION = '2.6';
 
 const clamp = (x, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, x));
 const smoothstep = (a, b, x) => { const t = clamp((x - a) / (b - a)); return t * t * (3 - 2 * t); };
@@ -628,8 +628,18 @@ function cleanSubRampMask(groups, band, n, levels, tops, joints, profile) {
     cur = crossMorph(crossMorph(cur, 1), 0);
     cur = majorityPass(cur, true);
   } else {
-    // Stone: gentle majority/spur pruning preserves narrow 2-3 px moss crevices while removing photo noise.
+    // Stone: closing on moss removes 1-2px stone spikes protruding into moss.
+    cur = crossMorph(crossMorph(cur, 1), 0);
     cur = majorityPass(cur, true);
+    const thin = cur.slice();
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+      const i = y * n + x;
+      if (cur[i] !== 0) continue;
+      const oppU = cur[at(x, y - 1)] === 1, oppD = cur[at(x, y + 1)] === 1;
+      const oppL = cur[at(x - 1, y)] === 1, oppR = cur[at(x + 1, y)] === 1;
+      if ((oppU && oppD) || (oppL && oppR)) thin[i] = 1;
+    }
+    cur = majorityPass(thin, true);
     cur = majorityPass(cur, false);
   }
 
@@ -1268,6 +1278,213 @@ function drawInk({ n, guide, band, groups, tops, joints, blocks, accent }, base,
   }
 }
 
+// Remove 2x2 L-corners on 1px contours (joints === 2) in two orientation-split snapshot passes
+// (cy === -1 then cy === 1) so consecutive staircase elbows never both vanish and open a gap.
+function thinJointCorners({ n, band, groups, tops, joints, blocks }) {
+  const mask = n - 1, at = (x, y) => (y & mask) * n + (x & mask);
+  for (const targetCy of [-1, 1]) {
+    const snapJ = joints.slice(), snapB = band.slice();
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+      const i = y * n + x;
+      if (snapJ[i] !== 2) continue;
+      const l = snapJ[at(x - 1, y)] === 2, r = snapJ[at(x + 1, y)] === 2;
+      const u = snapJ[at(x, y - 1)] === 2, d = snapJ[at(x, y + 1)] === 2;
+      if (l === r || u === d) continue;
+      const cx = r ? 1 : -1, cy = d ? 1 : -1;
+      if (cy !== targetCy) continue;
+      if (snapJ[at(x + cx, y + cy)] === 2 || snapJ[at(x - cx, y - cy)] === 2) continue;
+      if (blocks) {
+        let b1 = 0, b2 = 0, b3 = 0;
+        for (let oy = -1; oy <= 1 && !b3; oy++) for (let ox = -1; ox <= 1; ox++) {
+          const b = blocks[at(x + ox, y + oy)];
+          if (b <= 0 || b === b1 || b === b2) continue;
+          if (!b1) b1 = b; else if (!b2) b2 = b; else b3 = b;
+        }
+        if (b3) continue;
+      }
+      const nx = [], ny = [];
+      for (let oy = -1; oy <= 1; oy++) for (let ox = -1; ox <= 1; ox++) {
+        if ((ox || oy) && snapJ[at(x + ox, y + oy)] === 2) { nx.push(ox); ny.push(oy); }
+      }
+      let reached = 1, count = 1;
+      for (let changed = true; changed;) {
+        changed = false;
+        for (let a = 0; a < nx.length; a++) if (reached & (1 << a)) {
+          for (let b = 0; b < nx.length; b++) if (!(reached & (1 << b))) {
+            if (Math.abs(nx[a] - nx[b]) <= 1 && Math.abs(ny[a] - ny[b]) <= 1) {
+              reached |= 1 << b; count++; changed = true;
+            }
+          }
+        }
+      }
+      if (count !== nx.length) continue;
+      const g = groups[i];
+      let sum = 0, w = 0;
+      for (const [ox, oy] of [[-cx, 0], [0, -cy], [-cx, -cy]]) {
+        const q = at(x + ox, y + oy);
+        if (snapJ[q] !== 2 && groups[q] === g) { sum += snapB[q]; w++; }
+      }
+      if (!w) {
+        for (let oy = -1; oy <= 1; oy++) for (let ox = -1; ox <= 1; ox++) {
+          if (!ox && !oy) continue;
+          const q = at(x + ox, y + oy);
+          if (snapJ[q] !== 2 && groups[q] === g) { sum += snapB[q]; w++; }
+        }
+      }
+      if (!w) continue;
+      joints[i] = 0;
+      band[i] = clamp(sum / w, 0, tops[g]);
+    }
+  }
+}
+
+// Selective palette-based corner AA (Sel-out) restricted to genuine long geometric 1px steps.
+// Disabled on rough materials (stone, metal, wood); full glaze smoothing on tile and subtle
+// high-contrast joint-corner softening on smooth masonry/plaster.
+function smoothStepCorners(clean, indices, band, groups, tops, joints, n, profile) {
+  if (profile === 'stone' || profile === 'metal' || profile === 'wood') return;
+  const total = n * n, mask = n - 1, at = (x, y) => (y & mask) * n + (x & mask);
+  const isTile = profile === 'tile';
+  const minRun = isTile ? 3 : 4;
+  const blend = isTile ? 0.34 : 0.28;
+  const maxShift = isTile ? 2 : 1;
+  const src = clean.slice();
+  const candJump = new Int8Array(total);
+  const candRiser = new Int32Array(total).fill(-1);
+
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    const q = y * n + x;
+    if (joints?.[q] === 2) continue;
+    const g = groups[q], top = tops[g];
+    if (top < 4) continue;
+    const minJump = isTile ? 3 : Math.max(4, Math.ceil(top * 0.45));
+    const tq = src[q];
+    let bestJump = 0, bestRiser = -1;
+
+    for (let axis = 0; axis < 2; axis++) {
+      for (const dPerp of [-1, 1]) for (const dRun of [-1, 1]) {
+        const sIdx = axis === 0 ? at(x - dRun, y) : at(x, y - dRun);
+        const w1 = axis === 0 ? at(x, y + dPerp) : at(x + dPerp, y);
+        const bIdx = axis === 0 ? at(x, y - dPerp) : at(x - dPerp, y);
+        if (groups[sIdx] !== g || groups[w1] !== g || groups[bIdx] !== g) continue;
+        if (!isTile && (joints?.[sIdx] !== 2 || joints?.[w1] !== 2)) continue;
+        if (joints?.[bIdx] === 2 || Math.abs(src[bIdx] - tq) > 1) continue;
+        const jW = src[w1] - tq, jS = src[sIdx] - tq;
+        if (Math.sign(jW) !== Math.sign(jS) || Math.abs(jW) < minJump || Math.abs(jS) < minJump) continue;
+        if (Math.abs(src[w1] - src[sIdx]) > 1) continue;
+        let ok = true;
+        for (let k = 1; k < minRun; k++) {
+          const wk = axis === 0 ? at(x + k * dRun, y + dPerp) : at(x + dPerp, y + k * dRun);
+          const fk = axis === 0 ? at(x + k * dRun, y) : at(x, y + k * dRun);
+          if (groups[wk] !== g || Math.abs(src[wk] - src[w1]) > 1 || Math.abs(src[wk] - tq) < minJump - 1 || (!isTile && joints?.[wk] !== 2)) {
+            ok = false; break;
+          }
+          if (groups[fk] !== g || joints?.[fk] === 2 || Math.abs(src[fk] - tq) > 1) {
+            ok = false; break;
+          }
+        }
+        if (!ok) continue;
+        const jump = Math.round((src[w1] + src[sIdx]) * 0.5) - tq;
+        if (Math.abs(jump) > Math.abs(bestJump) || (Math.abs(jump) === Math.abs(bestJump) && jump < bestJump)) {
+          bestJump = jump; bestRiser = sIdx;
+        }
+      }
+    }
+    if (bestJump !== 0) {
+      candJump[q] = bestJump;
+      candRiser[q] = bestRiser;
+    }
+  }
+
+  for (let q = 0; q < total; q++) {
+    const jump = candJump[q];
+    if (!jump) continue;
+    if (jump > 0 && candRiser[q] >= 0 && candJump[candRiser[q]] < 0) continue;
+    const g = groups[q], loIdx = g, hiIdx = g + tops[g];
+    const shift = Math.sign(jump) * Math.min(maxShift, Math.max(1, Math.round(Math.abs(jump) * blend)));
+    const nextIdx = clamp(src[q] + shift, loIdx, hiIdx);
+    clean[q] = nextIdx;
+    indices[q] = nextIdx;
+    band[q] = nextIdx - g;
+  }
+}
+
+// Reconnect isolated 1x1 pixels born inside the charcoal dither band into 2x1 or 3x1 marks
+// aligned with local tangent flow, absorbing stray sandy specks within the same sub-ramp.
+function clusterCharcoalDither(clean, preDither, inDither, band, groups, tops, joints, flow, n, bMix) {
+  const total = n * n, mask = n - 1, at = (x, y) => (y & mask) * n + (x & mask);
+  const dith0 = clean.slice();
+  const extTarget = new Int16Array(total).fill(-1);
+  const bestDist = new Float32Array(total).fill(Infinity);
+  const maxDist = 0.36 + 0.34 * bMix;
+  const maxDist3 = 0.28 + 0.26 * bMix;
+
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    const i = y * n + x;
+    if (!inDither[i] || joints?.[i] === 2) continue;
+    const tone = dith0[i];
+    if (tone === preDither[i]) continue;
+    let tx = flow.tx[i], ty = flow.ty[i];
+    if (tx < 0 || (tx === 0 && ty < 0)) { tx = -tx; ty = -ty; }
+    const sx = tx >= 0.9239 ? 1 : ty >= 0.9239 || ty <= -0.9239 ? 0 : 1;
+    const sy = tx >= 0.9239 ? 0 : ty >= 0 ? 1 : -1;
+    const same4 = dith0[at(x - 1, y)] === tone || dith0[at(x + 1, y)] === tone ||
+      dith0[at(x, y - 1)] === tone || dith0[at(x, y + 1)] === tone;
+    if (same4) continue;
+    const diagFlow = sx !== 0 && sy !== 0 &&
+      (dith0[at(x + sx, y + sy)] === tone || dith0[at(x - sx, y - sy)] === tone) &&
+      !(dith0[at(x + sx, y - sy)] === tone && dith0[at(x - sx, y + sy)] === tone);
+    if (diagFlow) continue;
+    const g = groups[i], relTone = tone - g;
+    if (relTone < 0 || relTone > tops[g]) continue;
+
+    let q1 = -1, d1 = Infinity, q2 = -1, d2 = Infinity;
+    for (const dir of [1, -1]) {
+      const q = at(x + dir * sx, y + dir * sy);
+      if (groups[q] !== g || joints?.[q] === 2 || preDither[q] !== preDither[i]) continue;
+      const d = Math.abs(band[q] - relTone);
+      if (dir === 1) { q1 = q; d1 = d; } else { q2 = q; d2 = d; }
+    }
+    const pickFirst = d1 <= d2;
+    const qa = pickFirst ? q1 : q2, da = pickFirst ? d1 : d2;
+    const qb = pickFirst ? q2 : q1, db = pickFirst ? d2 : d1;
+
+    if (qa >= 0 && da <= maxDist) {
+      if (da < bestDist[qa] || (da === bestDist[qa] && tone < extTarget[qa])) {
+        bestDist[qa] = da; extTarget[qa] = tone;
+      }
+      if (bMix >= 0.65 && qb >= 0 && db <= maxDist3 && (db < bestDist[qb] || (db === bestDist[qb] && tone < extTarget[qb]))) {
+        bestDist[qb] = db; extTarget[qb] = tone;
+      }
+    } else if (bMix >= 0.3) {
+      clean[i] = preDither[i];
+    }
+  }
+
+  for (let i = 0; i < total; i++) if (extTarget[i] >= 0) clean[i] = extTarget[i];
+
+  if (bMix >= 0.3) {
+    const dith1 = clean.slice();
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+      const i = y * n + x;
+      if (!inDither[i] || joints?.[i] === 2) continue;
+      const c = dith1[i], g = groups[i], loIdx = g, hiIdx = g + tops[g];
+      let same = 0, adj = -1, adjCount = 0;
+      const counts = new Uint8Array(16);
+      for (let oy = -1; oy <= 1; oy++) for (let ox = -1; ox <= 1; ox++) {
+        if (!ox && !oy) continue;
+        const q = at(x + ox, y + oy), cq = dith1[q];
+        if (cq === c) { same++; break; }
+        if (joints?.[q] !== 2 && groups[q] === g && cq >= loIdx && cq <= hiIdx && Math.abs(cq - c) === 1) {
+          counts[cq]++;
+          if (counts[cq] > adjCount) { adjCount = counts[cq]; adj = cq; }
+        }
+      }
+      if (!same && adj >= 0 && adjCount >= 4) clean[i] = adj;
+    }
+  }
+}
+
 export function stylize(rgba, heightRgba, input) {
   const recipe = normalizeRecipe(input);
   const { size: n, profile, palette, simplify, relief, dither, delight, calm, grain, grout, brush, ao, seamless } = recipe;
@@ -1403,6 +1620,7 @@ export function stylize(rgba, heightRgba, input) {
     }
     if (recipe.volume > 0 && pureHeight) castShadows(surface, pureHeight, recipe.volume / 100);
     if (recipe.ink > 0) drawInk(surface, base, recipe.ink / 100, profile);
+    if (joints && profile !== 'stone' && profile !== 'metal' && profile !== 'wood') thinJointCorners(surface);
     for (let i = 0; i < total; i++) indices[i] = groups[i] + Math.round(band[i]);
   }
   // Clean isolated clusters before dithering, never erase the intentional hatch.
@@ -1479,17 +1697,41 @@ export function stylize(rgba, heightRgba, input) {
         clean[i] = closest;
       }
     }
+    smoothStepCorners(clean, indices, band, groups, tops, joints, n, profile);
   }
   const width = dither / 100 * 0.48;
   if (width > 0) {
+    const preDither = painting && bristles ? clean.slice() : null;
+    const inDither = painting && bristles ? new Uint8Array(total) : null;
+    const mask = n - 1;
     for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
       const i = y * n + x, v = band[i], part = v - Math.floor(v);
       if (clean[i] === indices[i] && Math.abs(part - 0.5) < width) {
         let threshold = (bayer[(y % 4) * 4 + x % 4] + 0.5) / 16;
-        if (bristles) threshold += (bristles(x, y, i) - threshold) * (brush / 100);
+        if (bristles) {
+          if (!painting) {
+            threshold += (bristles(x, y, i) - threshold) * (brush / 100);
+          } else {
+            inDither[i] = 1;
+            const bMix = brush / 100;
+            let tx = flow.tx[i], ty = flow.ty[i];
+            if (tx < 0 || (tx === 0 && ty < 0)) { tx = -tx; ty = -ty; }
+            const sx = tx >= 0.9239 ? 1 : ty >= 0.9239 || ty <= -0.9239 ? 0 : 1;
+            const sy = tx >= 0.9239 ? 0 : ty >= 0 ? 1 : -1;
+            const p = sx === 0 ? (y & 1) : (x & 1);
+            const ax = sx === 0 ? x : x - p;
+            const ay = sx === 0 ? y - p : (y - p * sy + n) & mask;
+            const bx = (ax + sx) & mask, by = (ay + sy + n) & mask;
+            const bayerCoarse = (bayer[((y >> 1) & 3) * 4 + ((x >> 1) & 3)] + 0.5) / 16;
+            const baseBayer = threshold + (bayerCoarse - threshold) * smoothstep(0.15, 0.65, bMix);
+            const bristleDomino = 0.5 * (bristles(ax, ay, ay * n + ax) + bristles(bx, by, by * n + bx));
+            threshold = baseBayer + (bristleDomino - baseBayer) * bMix;
+          }
+        }
         clean[i] = groups[i] + Math.floor(v) + Number((part - 0.5 + width) / (2 * width) > threshold);
       }
     }
+    if (painting && bristles) clusterCharcoalDither(clean, preDither, inDither, band, groups, tops, joints, flow, n, brush / 100);
   }
   if (seamless) {
     for (let y = 0; y < n; y++) clean[y * n + n - 1] = clean[y * n];

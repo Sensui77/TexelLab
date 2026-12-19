@@ -363,4 +363,85 @@ function checkEffects() {
   const woodPlanks = run(flat, null, { profile: 'wood', grain: 85, grainAxis: 'y', strokes: 85, ink: 55 });
   assert(flips(woodPlanks, 8, n) < 0.65 * flips(woodPlanks, 8, 1), 'Wood strokes lost dominant grain axis');
   console.log('PASS detail budgeting, cast shadows, sub-ramp cleanup/overpainting and wood refinement');
+
+  // 5. L-corner removal on joints === 2 thins 2x2 diagonal/curved staircase elbows without breaking 8-connectivity.
+  const atWrap = (x, y) => ((y + n) % n) * n + ((x + n) % n);
+  const ring = scan((x, y) => x < 16 && y < 16 ? 25 : Math.abs(Math.hypot(x - 68, y - 68) - 34) < 1.15 ? 70 : 220);
+  const ringLegacy = run(ring, null, { grout: 95 });
+  const ringPainted = run(ring, null, { grout: 95, volume: 25 });
+  const countLCorners = (arr, tone) => {
+    let total = 0;
+    for (let y = 20; y < n; y++) for (let x = 20; x < n; x++) {
+      if (arr[atWrap(x, y)] !== tone) continue;
+      const l = arr[atWrap(x - 1, y)] === tone, r = arr[atWrap(x + 1, y)] === tone;
+      const u = arr[atWrap(x, y - 1)] === tone, d = arr[atWrap(x, y + 1)] === tone;
+      if (l !== r && u !== d) {
+        const cx = r ? 1 : -1, cy = d ? 1 : -1;
+        if (arr[atWrap(x + cx, y + cy)] !== tone && arr[atWrap(x - cx, y - cy)] !== tone) total++;
+      }
+    }
+    return total;
+  };
+  assert(countLCorners(ringLegacy, 0) >= 100, 'Expected staircase L-corners on unpainted curved/diagonal joint');
+  assert(countLCorners(ringPainted, 0) <= 6, 'L-corners were not thinned on painted curved/diagonal contour');
+  let contourTotal = 0, firstStroke = -1;
+  for (let y = 20; y < n; y++) for (let x = 20; x < n; x++) {
+    const i = y * n + x;
+    if (ringPainted[i] === 0) {
+      if (firstStroke < 0) firstStroke = i;
+      contourTotal++;
+    }
+  }
+  assert(contourTotal >= 150, 'Curved/diagonal contour vanished');
+  const seenDiag = new Uint8Array(n * n), diagQueue = [firstStroke];
+  seenDiag[firstStroke] = 1;
+  for (let head = 0; head < diagQueue.length; head++) {
+    const cur = diagQueue[head], cx = cur % n, cy = (cur - cx) / n;
+    for (let oy = -1; oy <= 1; oy++) for (let ox = -1; ox <= 1; ox++) if (ox || oy) {
+      const nx1 = cx + ox, ny1 = cy + oy;
+      if (nx1 < 20 || ny1 < 20 || nx1 >= n || ny1 >= n) continue;
+      const q = ny1 * n + nx1;
+      if (ringPainted[q] === 0 && !seenDiag[q]) { seenDiag[q] = 1; diagQueue.push(q); }
+    }
+  }
+  assert.equal(diagQueue.length, contourTotal, 'L-corner removal broke 8-neighbor connectivity of diagonal contour');
+
+  // 6. Selective palette-based corner AA softens long high-contrast steps on tile without leaving the sub-ramp.
+  const tilePreset = presets.find(r => r.id === 'tile'), tilePal = tilePreset.palette;
+  const longSteps = scan((x, y) => y < 48 + (Math.floor(x / 8) % 4) ? [23, 44, 76, 255] : [236, 230, 205, 255]);
+  const stepDry = stylize(longSteps, null, { size: n, profile: 'tile', palette: tilePal, simplify: 0, relief: 0, dither: 0 }).indices;
+  const stepAA = stylize(longSteps, null, { size: n, profile: 'tile', palette: tilePal, simplify: 0, relief: 0, dither: 0, volume: 20 }).indices;
+  assert(stepAA.every(v => v >= 0 && v < tilePal.length), 'Corner AA produced out-of-palette index');
+  let dryMid = 0, aaMid = 0;
+  for (let y = 46; y <= 53; y++) for (let x = 0; x < n; x++) {
+    if (stepDry[y * n + x] >= 2 && stepDry[y * n + x] <= 5) dryMid++;
+    if (stepAA[y * n + x] >= 2 && stepAA[y * n + x] <= 5) aaMid++;
+  }
+  assert.equal(dryMid, 0, 'Unpainted step unexpectedly had intermediate AA tones');
+  assert(aaMid >= 12, 'Selective corner AA did not soften high-contrast long steps in tile');
+
+  // 7. Painterly charcoal clusters reduce 1x1 dither islands when painting && brush > 0 && dither > 0
+  //    while preserving sparseBayer (brush: 0) and { strokes: 100, brush: 100, dither: 0 }.
+  const isolated8 = arr => {
+    let iso = 0;
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+      const c = arr[atWrap(x, y)];
+      let same = 0;
+      for (let oy = -1; oy <= 1 && !same; oy++) for (let ox = -1; ox <= 1; ox++)
+        if ((ox || oy) && arr[atWrap(x + ox, y + oy)] === c) same = 1;
+      if (!same) iso++;
+    }
+    return iso;
+  };
+  const smoothWave = scan((x, y) => 128 + 26 * Math.sin(x * Math.PI / 64) + 18 * Math.cos(y * Math.PI / 64));
+  const waveOpts = { palette: palette.slice(0, 8), volume: 35 };
+  const waveBayer = run(smoothWave, flat, { ...waveOpts, dither: 55, brush: 0 });
+  const waveCluster = run(smoothWave, flat, { ...waveOpts, dither: 55, brush: 85 });
+  const waveNoDither = run(smoothWave, flat, { ...waveOpts, dither: 0, brush: 85 });
+  assert(isolated8(waveBayer) >= 200, 'Expected isolated 1x1 Bayer dots when brush is 0');
+  assert(isolated8(waveCluster) < isolated8(waveBayer) * 0.05, 'Painterly clusters did not reduce 1x1 dither islands');
+  assert(waveCluster.some((v, i) => v !== waveNoDither[i]), 'Painterly charcoal dithering produced no transition marks');
+  assert.equal(isolated8(sparseBayer), (n / 4) * (n / 4) * 2, 'Sparse Bayer 4x4 dots broken by cluster logic');
+  assert.deepEqual(run(field, flat, { profile: 'brick', strokes: 100, brush: 100, dither: 0 }), marks, 'Zero-dither brush bypass broken');
+  console.log('PASS L-corner thinning with 8-connectivity, selective tile corner AA, and painterly charcoal clusters');
 }
