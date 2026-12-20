@@ -4,17 +4,19 @@ import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { promisify } from 'node:util';
+import { gzipSync } from 'node:zlib';
 import assert from 'node:assert/strict';
 import sharp from 'sharp';
 import { zipSync } from 'fflate';
 import { renderFile, decodeFile, encodeTile } from '../pipeline/cli.mjs';
 import { stylize, normalizeRecipe, resizePalette, ENGINE_VERSION } from '../pipeline/engine.mjs';
-import { checkGpl, checkMosaic, checkPng } from './check-output.mjs';
+import { checkGpl, checkMosaic, checkPng, checkPublishedPng, sha256 } from './check-output.mjs';
 
 const hash = (kind, data) => createHash(kind).update(data).digest('hex');
 const presets = JSON.parse(await fs.readFile('pipeline/presets.json', 'utf8'));
 const materials = [], tests = [], compatibility = [], bundle = {};
 const legacy = new Map();
+const missingPngs = new Map();
 const noPaint = { strokes: 0, ink: 0, volume: 0 };
 
 // These are fixed references, never regenerated here. A different decoder must not produce a false pass.
@@ -36,9 +38,8 @@ for (const version of ['2.0', '2.1', '2.2']) {
     // An exact saved preset must bypass WebP/Canvas resampling in the browser, too.
     const key = JSON.stringify(old);
     if (!legacy.has(key)) {
-      const web = `src/assets/materials/${old.id}`, file = `illustrated-${version}.png`;
-      await fs.mkdir(web, { recursive: true });
-      await fs.writeFile(`${web}/${file}`, encoded);
+      const file = `illustrated-${version}.png`;
+      await keepPublished(`src/assets/materials/${old.id}/${file}`, encoded, { exact: true });
       legacy.set(key, { recipe: old, file, colors: neutral.usedColors });
     }
     compatibility.push({ material: old.name, recipe: version, pixels: 'identical', png: 'identical' });
@@ -54,16 +55,15 @@ const baseline26 = JSON.parse(await fs.readFile('scripts/baseline-2.6.json', 'ut
 for (const preset of presets) {
   const directory = `public/materials/${preset.id}`;
   const source = JSON.parse(await fs.readFile(`${directory}/source.json`, 'utf8'));
-  const original = await fs.readFile(`${directory}/original.jpg`);
+  const [original, heightJpg] = await Promise.all([fs.readFile(`${directory}/original.jpg`), fs.readFile(`${directory}/height.jpg`)]);
   assert.equal(hash('md5', original), source.md5);
-  assert.equal(hash('md5', await fs.readFile(`${directory}/height.jpg`)), source.height_md5);
-  const { result, rgb, height, encoded } = await renderFile(original, `${directory}/height.jpg`, preset, directory);
-  const { pixels, colors } = await checkPng(encoded, preset);
+  assert.equal(hash('md5', heightJpg), source.height_md5);
+  const { result, rgb, height, encoded, files } = await stageRender(original, heightJpg, preset);
+  const { pixels, colors, sha256Rgba, sha256Png: sha256PngCli } = await checkPng(encoded, preset);
   assert(colors >= 4 && colors === result.usedColors);
   assert(pixels.equals(Buffer.from(result.pixels)), 'Encoding changed a pixel');
-  const sha256 = hash('sha256', encoded);
-  assert.equal(hash('sha256', result.pixels), baseline26.pixels[preset.id], `${preset.name}: changed 2.6 RGBA`);
-  assert.equal(sha256, baseline26.png[preset.id], `${preset.name}: changed 2.6 PNG`);
+  assert.equal(sha256Rgba, baseline26.pixels[preset.id], `${preset.name}: changed 2.6 RGBA; not publishing`);
+  assert.equal(sha256PngCli, baseline26.png[preset.id], `${preset.name}: changed 2.6 CLI PNG bytes, but RGBA matches; check the encoder`);
   const again = stylize(rgb, height, preset);
   assert.deepEqual(again.pixels, result.pixels);
   assert.deepEqual(again.indices, result.indices);
@@ -77,29 +77,45 @@ for (const preset of presets) {
     painting[key] = { amount: preset[key], changedPixels: changed };
   }
   if (preset.id === 'tile') assert.deepEqual([preset.cropX, preset.cropY, preset.seamless], [0.5, 0.5, false]);
-  await checkMosaic(`${directory}/mosaic.png`, pixels, preset);
-  checkGpl(await fs.readFile(`${directory}/palette.gpl`), preset.palette);
-  assert.deepEqual(JSON.parse(await fs.readFile(`${directory}/recipe.json`, 'utf8')), preset);
+  for (const file of ['illustrated.png', 'preview.png', 'mosaic.png'])
+    files[file] = await keepPublished(`${directory}/${file}`, files[file]);
+  await checkMosaic(files['mosaic.png'], pixels, preset);
+  checkGpl(files['palette.gpl'], preset.palette);
+  assert.deepEqual(JSON.parse(files['recipe.json']), preset);
   tests.push({ material: preset.name, dimensions: [preset.size, preset.size], zoom: preset.zoom || 1, colors,
     sourceChecksum: 'verified', palette: 'exact', paletteLength: preset.palette.length, deterministic: true,
-    mosaic: '9 identical tiles', oppositeEdges: preset.seamless && preset.seamlessMode !== 'periodic' ? 'identical' : 'periodic', painting, sha256 });
+    mosaic: '9 identical tiles', oppositeEdges: preset.seamless && preset.seamlessMode !== 'periodic' ? 'identical' : 'periodic', painting,
+    sha256Rgba, sha256Png: sha256(files['illustrated.png']), sha256PngCli });
   materials.push({ ...preset, source, usedColors: colors });
 
   // Web copies of the inputs. They are bundled into the page, so the built index.html works on its own.
   const web = `src/assets/materials/${preset.id}`;
   await fs.mkdir(web, { recursive: true });
+  await keepPublished(`${web}/illustrated.png`, files['illustrated.png']);
   await sharp(original).webp({ quality: 82, effort: 6 }).toFile(`${web}/original.webp`);
-  await sharp(`${directory}/height.jpg`).greyscale().webp({ quality: 78, effort: 6 }).toFile(`${web}/height.webp`);
-  await fs.writeFile(`${web}/illustrated.png`, encoded);
+  await sharp(heightJpg).greyscale().webp({ quality: 78, effort: 6 }).toFile(`${web}/height.webp`);
 
-  for (const file of ['original.jpg', 'height.jpg', 'illustrated.png', 'preview.png', 'mosaic.png', 'palette.gpl', 'recipe.json', 'source.json'])
-    bundle[`${preset.id}/${file}`] = await fs.readFile(path.join(directory, file));
-  console.log('PASS', preset.name, `${preset.size}x${preset.size}`, `${colors}/${preset.palette.length} exact colors`, 'identical 2.6 RGBA and PNG, deterministic, mosaic and seams verified');
+  // Public sidecars are lazy-loaded; neither sampling mode grows the single-file app.
+  const linear = { ...preset, linearDownsample: true };
+  const linearInputs = await Promise.all([decodeFile(original, linear), decodeFile(heightJpg, linear)]);
+  for (const [suffix, input] of [['', [rgb, height]], ['-linear', linearInputs]])
+    await fs.writeFile(`${directory}/engine-2x${suffix}.rgba.gz`, gzipSync(Buffer.concat(input), { level: 9 }));
+
+  for (const file of ['palette.gpl', 'recipe.json']) await fs.writeFile(`${directory}/${file}`, files[file]);
+  for (const [file, bytes] of Object.entries({ ...files, 'original.jpg': original, 'height.jpg': heightJpg,
+    'source.json': await fs.readFile(`${directory}/source.json`) })) bundle[`${preset.id}/${file}`] = bytes;
+  console.log('PASS', preset.name, `${preset.size}x${preset.size}`, `${colors}/${preset.palette.length} exact colors`, 'identical 2.6 CLI RGBA and PNG, published RGBA verified, deterministic, mosaic and seams verified');
+}
+
+// Publish only missing PNGs, and only after all comparisons have passed.
+for (const [file, bytes] of missingPngs) {
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  await fs.writeFile(file, bytes, { flag: 'wx' });
 }
 
 // Also keep direct public URLs in sync with the worker and the downloadable source ZIP.
 await fs.mkdir('public/pipeline', { recursive: true });
-for (const file of ['engine.mjs', 'cli.mjs', 'browser.mjs', 'worker.mjs', 'presets.json', 'README.md'])
+for (const file of ['engine.mjs', 'resample.mjs', 'cli.mjs', 'browser.mjs', 'worker.mjs', 'presets.json', 'README.md'])
   await fs.copyFile(`pipeline/${file}`, `public/pipeline/${file}`);
 
 const report = JSON.stringify({ engine: `TexelLab ${ENGINE_VERSION}`, tests, compatibility }, null, 2);
@@ -121,6 +137,24 @@ Baixe o script na aba Pipeline do laboratório. Para reproduzir o azulejo, desco
 A receita inclui pinceladas, traço vivo e volume por bloco. Zere strokes, ink e volume para desligar a pintura orgânica (ou carregue uma receita de referência para reproduzir a 2.0, 2.1 ou 2.2 bit a bit). O relatório documenta dimensões, paleta, determinismo, continuidade das bordas, mosaico e compatibilidade com as receitas 2.0, 2.1 e 2.2; ele não mede semelhança artística.
 `);
 await fs.writeFile('public/downloads/texellab-collection.zip', zipSync(bundle, { level: 6 }));
+
+async function stageRender(original, height, recipe) {
+  const dir = await fs.mkdtemp(path.join(tmpdir(), 'texellab-study-'));
+  try {
+    const render = await renderFile(original, height, recipe, dir);
+    const files = { 'illustrated.png': render.encoded };
+    for (const file of ['preview.png', 'mosaic.png', 'palette.gpl', 'recipe.json'])
+      files[file] = await fs.readFile(path.join(dir, file));
+    return { ...render, files };
+  } finally { await fs.rm(dir, { recursive: true, force: true }); }
+}
+
+async function keepPublished(file, candidate, options) {
+  const published = await checkPublishedPng(file, candidate, options);
+  if (published) return published;
+  missingPngs.set(file, candidate);
+  return candidate;
+}
 
 async function checkCli(version, baseline) {
   const dir = await fs.mkdtemp(path.join(tmpdir(), 'texellab-'));

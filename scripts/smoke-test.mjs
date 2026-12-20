@@ -1,13 +1,16 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import { chromium } from '@playwright/test';
 import sharp from 'sharp';
 import { unzipSync } from 'fflate';
 import { createServer, preview } from 'vite';
-import { normalizeRecipe } from '../pipeline/engine.mjs';
-import { checkGpl, checkMosaic, checkPng } from './check-output.mjs';
+import { decodeFile, encodeTile } from '../pipeline/cli.mjs';
+import { normalizeRecipe, stylize } from '../pipeline/engine.mjs';
+import { checkGpl, checkMosaic, checkPng, sha256 } from './check-output.mjs';
 
 const localServer = { host: '127.0.0.1', port: 0, open: false };
 let built;
@@ -20,6 +23,11 @@ const watch = (p, tag = '') => {
   p.on('console', m => { if (m.type() === 'error') errors.push(tag + m.text()); });
 };
 watch(page);
+const rgbaRequests = [];
+page.on('request', request => {
+  const { pathname } = new URL(request.url());
+  if (pathname.endsWith('.rgba.gz')) rgbaRequests.push(pathname);
+});
 const results = [];
 const pass = (name) => { results.push(name); console.log('PASS', name); };
 const materials = JSON.parse(await fs.readFile('src/data/materials.json', 'utf8'));
@@ -32,6 +40,9 @@ const baseKeys = r => {
 const bundled = async (id, file, mime) => `data:${mime};base64,` + (await fs.readFile(`src/assets/materials/${id}/${file}`)).toString('base64');
 const text = bytes => new TextDecoder().decode(bytes);
 const slider = (name, p = page) => p.getByRole('slider', { name, exact: true });
+const importRecipe = recipe => page.getByLabel('Arquivo da receita').setInputFiles({
+  name: 'recipe.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(recipe)),
+});
 const paints = [['Pinceladas', 'strokes'], ['Traço vivo', 'ink'], ['Volume por bloco', 'volume']];
 const painting = page.getByRole('switch', { name: 'Pintura orgânica' });
 const advanced = async (p = page, open = true) => {
@@ -67,12 +78,64 @@ const download = async (name, button, ext) => {
   const file = 'artifacts/' + name + ext;
   await d.saveAs(file); return fs.readFile(file);
 };
+
+const studyInputs = recipe => Promise.all(['original.jpg', 'height.jpg'].map(file =>
+  decodeFile(`public/materials/${recipe.id}/${file}`, recipe)));
+async function assertStudyRender(recipe) {
+  const png = Buffer.from((await snapshot()).split(',')[1], 'base64');
+  const { sha256Rgba } = await checkPng(png, recipe);
+  const [rgb, height] = await studyInputs(recipe);
+  assert.equal(sha256Rgba, sha256(stylize(rgb, height, recipe).pixels), `${recipe.id}: browser edit differs from CLI RGBA`);
+}
+
+async function checkCliInputs() {
+  const dir = await fs.mkdtemp(path.join(tmpdir(), 'texellab-smoke-'));
+  try {
+    const side = 256, recipe = { size: 64 };
+    const checker = Buffer.from(Array.from({ length: side * side }, (_, i) => ((Math.floor(i / side) + i % side) & 1) * 255));
+    const png = await sharp(checker, { raw: { width: side, height: side, channels: 1 } }).png().toBuffer();
+    const input = path.join(dir, 'checker.png');
+    await fs.writeFile(input, png);
+    const exec = promisify(execFile);
+    const run = (...args) => exec(process.execPath, ['pipeline/cli.mjs', '--input', input, '--size', '64', '--out', dir, ...args]);
+    const savedRecipe = async () => JSON.parse(await fs.readFile(path.join(dir, 'recipe.json'), 'utf8'));
+    for (const [args, value] of [[[], 55], [['--seamless'], 55], [['40'], 40]]) {
+      await run('--delight', ...args);
+      assert.equal((await savedRecipe()).delight, value);
+    }
+    for (const bad of ['-1', 'abc', '101', 'Infinity', ''])
+      await assert.rejects(run('--delight', bad), error => error.code === 1 && /Invalid --delight.*0 to 100/.test(error.stderr));
+    pass('CLI Delight defaults to 55 only when omitted and rejects explicit invalid values');
+
+    const [legacy, explicitOff, linear] = await Promise.all([
+      decodeFile(input, recipe), decodeFile(input, { ...recipe, linearDownsample: false }),
+      decodeFile(input, { ...recipe, linearDownsample: true }),
+    ]);
+    assert(legacy.equals(explicitOff), 'Explicit false changed legacy CLI sampling');
+    const luma = value => {
+      const v = value / 255;
+      return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+    };
+    const mean = rgba => rgba.reduce((sum, v, i) => sum + (i % 4 === 0 ? luma(v) : 0), 0) / (rgba.length / 4);
+    assert(Math.abs(mean(linear) - 0.5) < 0.005 && Math.abs(mean(legacy) - 0.5) > 0.2);
+    await run('--linear-downsample');
+    const saved = await savedRecipe();
+    assert.equal(saved.linearDownsample, true);
+    const output = await checkPng(path.join(dir, 'illustrated.png'), saved);
+    assert.equal(output.sha256Rgba, sha256(stylize(linear, null, saved).pixels));
+    pass(`Linear checkerboard luminance ${mean(linear).toFixed(3)} vs legacy ${mean(legacy).toFixed(3)}; false and omitted are identical`);
+    return { source: `data:image/png;base64,${png.toString('base64')}`, recipe, linearHash: sha256(linear) };
+  } finally { await fs.rm(dir, { recursive: true, force: true }); }
+}
+
 try {
+  const checker = await checkCliInputs();
   if (!process.env.BASE_URL) built = await preview({ preview: localServer, logLevel: 'error' });
   await page.goto(process.env.BASE_URL || built.resolvedUrls.local[0]);
   await page.waitForLoadState('networkidle');
   assert.equal(await page.locator('.version').innerText(), 'v2.6');
   assert.equal(await page.locator('.material-card').count(), 6);
+  assert.deepEqual(rgbaRequests, [], 'Prepared RGBA loaded on initial view');
   await advanced();
   for (const m of materials) {
     await page.getByRole('button', { name: 'Abrir ' + m.name, exact: true }).click();
@@ -87,6 +150,32 @@ try {
     assert.deepEqual(await readPalette(), m.palette);
     assert.equal(await page.getByLabel('Costurar bordas').isChecked(), m.seamless);
     if (m.grainAxis === 'local') assert.equal(await page.getByRole('button', { name: 'Veios locais' }).getAttribute('aria-pressed'), 'true');
+
+    const studyRequests = () => rgbaRequests.filter(url => url.includes(`/materials/${m.id}/`));
+    assert.equal(studyRequests().length, 0, `${m.id}: prepared RGBA loaded on selection`);
+    const reset = () => page.getByRole('button', { name: 'Restaurar parâmetros', exact: true }).click();
+    if (m.id === 'tile') {
+      await page.getByRole('group', { name: /Posição do recorte/ }).focus();
+      await page.keyboard.press('ArrowRight'); await rendered();
+      await reset();
+      await page.getByLabel('Resolução de saída').selectOption('64'); await rendered();
+      await reset();
+      assert.equal(studyRequests().length, 0, 'A changed crop or size requested a preset buffer');
+    }
+    for (const strokes of m.id === 'wood' ? [25, 35] : [25]) {
+      await slider('Pinceladas').fill(String(strokes));
+      await assertStudyRender({ ...m, strokes });
+    }
+    assert.equal(studyRequests().length, 1, `${m.id}: prepared RGBA was not cached across edits`);
+    if (m.id === 'wood') {
+      const linear = { ...m, strokes: 25, linearDownsample: true };
+      await importRecipe(linear);
+      await page.waitForFunction(() => JSON.parse(localStorage.getItem('texellab.2.recipes')).wood?.linearDownsample);
+      await assertStudyRender(linear);
+      assert.equal(studyRequests().filter(url => url.endsWith('engine-2x-linear.rgba.gz')).length, 1);
+    }
+    await reset();
+
     const reference = page.getByLabel('Referência da comparação');
     await reference.selectOption('2.2');
     const old = await bundled(m.id, 'illustrated-2.2.png', 'image/png');
@@ -107,6 +196,7 @@ try {
     await reference.selectOption('original');
   }
   pass('Six real materials switch original, verified output, and every preset parameter');
+  pass('Six worker edits match CLI RGBA exactly; buffers are lazy, reused, and selected by crop, size and sampling mode');
   pass('Reference picker shows exact 2.2 PNG bytes and master paint switch toggles and recovers 2.6');
   await advanced(page, false);
   await page.getByRole('button', { name: 'Abrir Tijolo aparente', exact: true }).click();
@@ -216,9 +306,6 @@ try {
   assert.equal(await page.getByRole('group', { name: /Posição do recorte/ }).count(), 0);
   pass('Settings persist and reset restores the tested preset');
 
-  const importRecipe = recipe => page.getByLabel('Arquivo da receita').setInputFiles({
-    name: 'recipe.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(recipe)),
-  });
   await importRecipe({ ...saved, volume: 200 });
   await page.getByRole('alert').filter({ hasText: 'volume' }).waitFor();
   await importRecipe({ ...saved, profile: 'tile' });
@@ -246,9 +333,11 @@ try {
   await page.getByRole('button', { name: 'Restaurar parâmetros', exact: true }).click();
   pass('JSON import restores 2.0, 2.2 toggle parity, short ramps and 2.6 and rejects incompatible or invalid recipes');
 
-  const options = { heightPolarity: 'normal', unifiedLight: true, flatBrickFallback: true, seamlessMode: 'periodic', paintingMode: 'on' };
+  const options = { heightPolarity: 'normal', unifiedLight: true, flatBrickFallback: true, seamlessMode: 'periodic', paintingMode: 'on', linearDownsample: true };
   await importRecipe({ ...saved, ...options, unifiedLight: 'true' });
   await page.getByRole('alert').filter({ hasText: 'unifiedLight' }).waitFor();
+  await importRecipe({ ...saved, ...options, linearDownsample: 'true' });
+  await page.getByRole('alert').filter({ hasText: 'linearDownsample' }).waitFor();
   await importRecipe({ ...saved, ...options, strokes: 0, ink: 0, volume: 0 });
   await page.waitForFunction(() => JSON.parse(localStorage.getItem('texellab.2.recipes')).brick?.paintingMode === 'on');
   assert.equal(await painting.getAttribute('aria-checked'), 'true');
@@ -330,11 +419,31 @@ try {
   assert(report.tests.every((t, i) => t.mosaic === '9 identical tiles' &&
     t.oppositeEdges === (materials[i].seamless && materials[i].seamlessMode !== 'periodic' ? 'identical' : 'periodic')));
   assert.equal(report.engine, 'TexelLab 2.6');
+  for (const file of ['src/data/test-report.json', 'public/downloads/test-report.json'])
+    assert.deepEqual(report, JSON.parse(await fs.readFile(file, 'utf8')));
+  for (const m of materials) {
+    const entry = report.tests.find(t => t.material === m.name);
+    const [rgb, height] = await studyInputs(m);
+    const result = stylize(rgb, height, m);
+    const published = await checkPng(`public/materials/${m.id}/illustrated.png`, m);
+    const bundledPng = await checkPng(`src/assets/materials/${m.id}/illustrated.png`, m);
+    assert.equal(entry.sha256Rgba, published.sha256Rgba, `${m.id}: stale RGBA hash in report`);
+    assert.equal(entry.sha256Rgba, bundledPng.sha256Rgba);
+    assert.equal(entry.sha256Rgba, sha256(result.pixels));
+    assert.equal(entry.sha256Png, published.sha256Png, `${m.id}: stale published PNG hash in report`);
+    assert.equal(entry.sha256PngCli, sha256(await encodeTile(result.pixels, m)), `${m.id}: stale CLI PNG hash in report`);
+    for (const [, key] of paints) {
+      const without = stylize(rgb, height, { ...m, [key]: 0 }).indices;
+      const changedPixels = result.indices.reduce((count, index, i) => count + Number(index !== without[i]), 0);
+      assert.deepEqual(entry.painting[key], { amount: m[key], changedPixels }, `${m.id}: stale ${key} count in report`);
+    }
+  }
+  pass('Reported hashes and painting counts match published PNGs and current CLI renders for all six studies');
   for (const version of ['2.0', '2.1', '2.2'])
     assert.equal(report.compatibility.filter(t => t.recipe === version && t.pixels === 'identical' && t.png === 'identical').length, 6);
   await page.keyboard.press('Escape');
   const scriptZip = unzipSync(await download('pipeline-download', page.getByRole('link', { name: 'Baixar o script' }), '.zip'));
-  for (const file of ['engine.mjs', 'cli.mjs', 'browser.mjs', 'worker.mjs', 'presets.json', 'README.md'])
+  for (const file of ['engine.mjs', 'resample.mjs', 'cli.mjs', 'browser.mjs', 'worker.mjs', 'presets.json', 'README.md'])
     assert.equal(text(scriptZip[file]).trim(), (await fs.readFile('pipeline/' + file, 'utf8')).trim(), file + ' differs from the repository');
   pass('Annotated pipeline, material anatomy, test report, and a runnable script identical to the repository');
   await page.getByRole('link', { name: 'Laboratório', exact: true }).click();
@@ -345,8 +454,10 @@ try {
   await page.getByLabel('Nome do material').fill('Madeira de teste');
   await page.getByLabel('Perfil de material').selectOption('wood');
   await page.getByLabel('Aproximar bordas para repetição').check();
+  const requestsBeforeUpload = rgbaRequests.length;
   await page.getByRole('button', { name: 'Abrir no laboratório' }).click();
   await page.waitForFunction(() => JSON.parse(localStorage.getItem('texellab.2.materials') || '[]')[0]?.result?.startsWith('data:image/png'), undefined, { timeout: 20000 });
+  assert.equal(rgbaRequests.length, requestsBeforeUpload, 'A local photo requested a prepared study buffer');
   assert.equal(await page.locator('.material-card').count(), 7);
   assert.equal(await page.locator('.file-name strong').textContent(), 'Madeira de teste');
   await advanced();
@@ -397,7 +508,7 @@ try {
       for (const [name] of paints) assert.equal(await slider(name).inputValue(), '0');
       const src = await page.locator('.stage-image.pixelated').getAttribute('src');
       assert(src.startsWith('data:image/png;base64,'), `${version} ${r.name}: missing verified preset`);
-      assert.equal(createHash('sha256').update(Buffer.from(src.split(',')[1], 'base64')).digest('hex'), baseline.png[r.id]);
+      assert.equal(sha256(Buffer.from(src.split(',')[1], 'base64')), baseline.png[r.id]);
     }
   }
   pass('All 18 exact legacy recipes reopen with the original PNG bytes, without browser resampling');
@@ -448,6 +559,18 @@ try {
     await advanced(live);
     await slider('Brush Carvão', live).fill('100'); await rendered(live);
     assert(workers > 0);
+    const [legacy, off, linear] = await live.evaluate(async ({ source, recipe }) => {
+      const { decode } = await import('/pipeline/browser.mjs?import');
+      const digest = async settings => {
+        const bytes = await decode(source, settings, recipe.size * 2);
+        return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), b => b.toString(16).padStart(2, '0')).join('');
+      };
+      return Promise.all([digest(recipe), digest({ ...recipe, linearDownsample: false }), digest({ ...recipe, linearDownsample: true })]);
+    }, checker);
+    assert.equal(legacy, off, 'Explicit false changed the legacy Canvas sample');
+    assert.equal(linear, checker.linearHash, 'Linear Canvas sample differs from CLI with the same source');
+    assert.notEqual(linear, legacy);
+    pass('Browser and CLI use the same linear sampler with identical input; legacy Canvas output is unchanged');
     await live.close();
     pass('Development server loads the CLI as text and reprocesses through a Web Worker');
   } finally { await dev.close(); }

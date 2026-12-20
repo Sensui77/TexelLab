@@ -4,7 +4,7 @@ export type Page = 'lab' | 'pipeline' | 'library'
 export type View = 'compare' | 'mosaic' | 'result'
 export type { GrainAxis }
 
-type RecipeOptions = Pick<EngineRecipe, 'heightPolarity' | 'unifiedLight' | 'flatBrickFallback' | 'seamlessMode' | 'paintingMode'>
+type RecipeOptions = Pick<EngineRecipe, 'heightPolarity' | 'unifiedLight' | 'flatBrickFallback' | 'seamlessMode' | 'paintingMode' | 'linearDownsample'>
 
 export interface Recipe extends RecipeOptions {
   profile: string
@@ -83,6 +83,7 @@ export function mergeRecipe(m: Material, stored?: Partial<Record<keyof Recipe, u
     zoom, cropX, cropY, delight, calm, simplify: amount('simplify'), grain, grainAxis,
     relief: amount('relief'), ao, grout, dither: amount('dither'), brush, strokes, ink, volume, splitAt, seamless,
     heightPolarity, unifiedLight, flatBrickFallback, seamlessMode, paintingMode,
+    linearDownsample: source.linearDownsample === true,
     palette: [...(isPalette(source.palette) ? source.palette : m.palette)],
   }
 }

@@ -45,6 +45,7 @@ Acrescente os campos desejados ao `recipe.json` exportado. Abra-o em **Ajustes a
 | `flatBrickFallback` | `true` trata mapas com `P96.5 - P3.5 < 0.04` como ausentes em `brick`. `tile` não muda. | `false` |
 | `seamlessMode` | `"periodic"` mantém a aproximação das bordas com `seamless: true`, mas não duplica a última linha e coluna. | `"legacy"` |
 | `paintingMode` | `"on"` mantém o filtro e o acabamento de pintura com os três controles em zero, sem ativar pinceladas, traço ou volume. `"off"` ignora os três valores; o interruptor em modos explícitos alterna o modo sem zerá-los. | `"auto"`: infere pelos três valores. |
+| `linearDownsample` | `true` reduz cor e altura em luz linear antes de voltar a sRGB. No CLI, use `--linear-downsample`. | `false`: reamostragem legada. |
 
 ## Acabamento da 2.2
 
@@ -72,7 +73,7 @@ A 2.1 acrescentou as seguintes etapas, mantidas na 2.6:
 | Controle | Receita / CLI | O que faz |
 | --- | --- | --- |
 | **Recorte** 1× 2× 4× | `zoom`, `cropX`, `cropY` / `--zoom --crop-x --crop-y` | Usa só um bloco da origem antes de reduzir. Um azulejo 8 × 8 em 4× vira 2 × 2 peças em 128 px: leitura graúda de pixel art. O quadro é arrastável e a comparação mostra o mesmo bloco. |
-| **Delight** 0–100 | `delight` / `--delight 40` | Passa-alta suave de raio grande que uniformiza o brilho, para que um tijolo mais escuro ou uma mancha não carimbe o mosaico. Acima de 55 o raio também encurta. `true` das receitas 2.0 equivale a 55. |
+| **Delight** 0–100 | `delight` / `--delight 40` | Passa-alta suave de raio grande que uniformiza o brilho, para que um tijolo mais escuro ou uma mancha não carimbe o mosaico. Acima de 55 o raio também encurta. `true` das receitas 2.0 e `--delight` sem valor equivalem a 55. Valores explícitos fora da faixa ou não numéricos são rejeitados. |
 | **Zona morta** 0–100 | `calm` / `--calm 55` | Achata o que é calmo antes do Kuwahara: diferenças de cor e altura abaixo do limiar colapsam na cor dominante da região, e cada superfície achatada cai no centro de um tom. Elimina a camuflagem em reboco, concreto e chapa. |
 | **Veios** 0–100 e eixo | `grain`, `grainAxis` / `--grain 85 --grain-axis auto` | Alonga as janelas de simplificação ao longo da fibra. Manchas viram veios compridos. O eixo é detectado ou escolhido. |
 | **Rejunte** 0–100 | `grout` / `--grout 70` | Antes da quantização: vales de até dois pixels viram uma linha contínua de um pixel e os pixels presos no meio de uma borda íngreme são encaixados em um dos lados. |
@@ -87,24 +88,26 @@ A 2.1 acrescentou as seguintes etapas, mantidas na 2.6:
 
 ## Motor e arquivos
 
-O mesmo núcleo, `pipeline/engine.mjs`, é usado no Node.js e no navegador. A decodificação e a redução inicial são feitas por Sharp no CLI (`pipeline/cli.mjs`) e por Canvas no navegador (`pipeline/browser.mjs`, dentro de `pipeline/worker.mjs`), portanto podem apresentar pequenas diferenças de reamostragem. Os seis presets atuais e as receitas salvas que correspondem exatamente às referências 2.0/2.1/2.2 usam diretamente os PNGs verificados pelo CLI. Ao alterar um parâmetro o navegador volta a processar a entrada localmente.
+O mesmo núcleo, `pipeline/engine.mjs`, é usado no Node.js e no navegador. Os seis presets atuais e as receitas salvas que correspondem exatamente às referências 2.0/2.1/2.2 usam diretamente os PNGs verificados. Na primeira edição de cada estudo servido via HTTP, o aplicativo carrega e guarda em memória o RGBA de cor e altura a 2× que o CLI preparou dos JPEGs originais. O worker usa esses bytes sem reamostragem enquanto `size`, `zoom`, `cropX` e `cropY` coincidirem com o preset. Há um arquivo separado para cada modo de redução, e nenhum deles entra no HTML inicial.
+
+Ao mudar o recorte ou o tamanho, importar uma foto ou editar sem acesso ao RGBA preparado, o navegador volta a decodificar com Canvas. Nessas condições a entrada pode diferir da usada pelo CLI. Com `linearDownsample: true`, os dois caminhos usam a mesma redução em luz linear de `pipeline/resample.mjs` depois da decodificação; o modo legado mantém Sharp e Canvas como antes.
 
 `pipeline/README.md` descreve o algoritmo, seus parâmetros, a costura assistida e o fluxo de retoque para Aseprite, Krita e Godot. O acabamento manual continua opcional; as seis amostras são saídas do motor, não imagens retocadas fora do pipeline.
 
 | Pasta | Conteúdo |
 | --- | --- |
 | `pipeline/` | Motor, CLI, módulo de navegador, worker, presets e documentação. |
-| `public/materials/` | Entradas originais (com checksum), saídas, créditos e receitas de cada estudo. |
+| `public/materials/` | Entradas originais (com checksum), saídas, créditos, receitas e RGBA 2× compactado (`engine-2x*.rgba.gz`) de cada estudo. |
 | `src/assets/materials/` | Cópias WebP em 1K das entradas e os PNGs verificados, gerados pelo script. Viajam dentro da página. |
 | `src/assets/fonts/` | Space Grotesk e IBM Plex Mono em WOFF2, com as licenças OFL. |
 | `public/downloads/` | Relatório de testes e a coleção completa (gerada pelo script). |
 | `scripts/` | Renderização, teste no navegador, as três bases históricas e os hashes de saída do motor 2.6 original. |
 
-`npm run build` gera um único `dist/index.html` autossuficiente: os seis estudos, as fontes e o worker estão embutidos, então a página funciona até aberta direto do disco. Servida junto com a pasta `dist/downloads`, a coleção baixada traz os arquivos de origem intactos; sozinha, ela é montada a partir das cópias embutidas.
+`npm run build` gera um `dist/index.html` autossuficiente: os seis estudos, as fontes e o worker estão embutidos, então a página funciona até aberta direto do disco, com o caminho Canvas nas edições. Sirva também `dist/materials/` para editar os estudos com paridade de RGBA com o CLI e `dist/downloads/` para oferecer a coleção com os arquivos de origem intactos. Sem a coleção pronta, o ZIP é montado a partir das cópias embutidas.
 
 ## Reproduzir os testes
 
-Use Node.js 20.19+ e `npm ci` para instalar as versões do lockfile. O script de renderização também sincroniza `public/pipeline/` e gera a coleção ZIP.
+Use Node.js 20.19+ e `npm ci` para instalar as versões do lockfile. O script de renderização prepara o RGBA 2×, sincroniza `public/pipeline/` e gera a coleção ZIP. Os PNGs candidatos são renderizados em uma pasta temporária. Se só a codificação diferir, o script avisa e mantém os PNGs publicados; se o RGBA ou as dimensões mudarem, ele falha sem substituí-los. Os PNGs históricos exigem correspondência também nos bytes.
 
 ```sh
 npx playwright install --with-deps chromium
@@ -117,6 +120,8 @@ node scripts/smoke-test.mjs
 
 O smoke test abre e encerra os servidores locais de prévia e desenvolvimento. Para testar uma prévia já em execução, use `BASE_URL=http://localhost:4173 node scripts/smoke-test.mjs`.
 
-Os testes conferem as três bases históricas e os hashes RGBA/PNG dos seis presets renderizados pelo motor original da 2.6 (`scripts/baseline-2.6.json`), além do CLI, do determinismo, das rampas, das bordas e de cada pixel das nove cópias. As regressões das opções verificam a polaridade de pedra, a orientação da luz, tijolo com altura sintética 128, o azulejo raso, a emenda sem duplicação e a mudança de 0% para 1% de pinceladas em madeira. O smoke test percorre a UI, o comparador, a importação/exportação de receitas com e sem as opções, a persistência, cinco larguras de tela e a página aberta do disco sem servidor. A avaliação artística continua visual.
+Os testes conferem as três bases históricas e os hashes RGBA/PNG dos seis presets renderizados pelo motor original da 2.6 (`scripts/baseline-2.6.json`), além do CLI, do determinismo, das rampas, das bordas e de cada pixel das nove cópias. O relatório registra `sha256Rgba` dos pixels decodificados, `sha256Png` do `illustrated.png` publicado e `sha256PngCli` da codificação atual do CLI. `painting` conta os índices que mudam ao desligar cada efeito isoladamente.
+
+As regressões das opções verificam a polaridade de pedra, a orientação da luz, tijolo com altura sintética 128, o azulejo raso, a emenda sem duplicação e a mudança de 0% para 1% de pinceladas em madeira. O smoke test confere a validação de Delight, a luminância de um xadrez sintético, a paridade das edições com o CLI e a consistência do relatório. Também percorre a UI, a importação/exportação, a persistência, cinco larguras de tela e a página aberta do disco. A avaliação artística continua visual.
 
 Materiais: cinco scans CC0 do Poly Haven e um material cerâmico procedural CC0 da TextureCan. As licenças das fontes estão em `src/assets/fonts/licenses/`.

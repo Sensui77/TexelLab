@@ -1,17 +1,43 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import fs from 'node:fs/promises';
 import sharp from 'sharp';
 
+export const sha256 = data => createHash('sha256').update(data).digest('hex');
+
+async function inspectPng(png) {
+  const bytes = typeof png === 'string' ? await fs.readFile(png) : png;
+  const { data, info } = await sharp(bytes).toColourspace('srgb').ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  return { pixels: data, info, sha256Rgba: sha256(data), sha256Png: sha256(bytes) };
+}
+
 export async function checkPng(png, { size, palette }) {
-  const { data, info } = await sharp(png).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  const { pixels, info, sha256Rgba, sha256Png } = await inspectPng(png);
   assert.deepEqual([info.width, info.height, info.channels], [size, size, 4]);
   const actual = new Set();
-  for (let i = 0; i < data.length; i += 4) {
-    assert.equal(data[i + 3], 255);
-    actual.add('#' + data.toString('hex', i, i + 3));
+  for (let i = 0; i < pixels.length; i += 4) {
+    assert.equal(pixels[i + 3], 255);
+    actual.add('#' + pixels.toString('hex', i, i + 3));
   }
   const allowed = new Set(palette.map(hex => hex.toLowerCase()));
   for (const hex of actual) assert(allowed.has(hex), `Unexpected color ${hex}`);
-  return { pixels: data, colors: actual.size };
+  return { pixels, colors: actual.size, sha256Rgba, sha256Png };
+}
+
+export async function checkPublishedPng(file, candidate, { exact = false } = {}) {
+  const published = await fs.readFile(file).catch(error => {
+    if (error.code !== 'ENOENT') throw error;
+    return null;
+  });
+  if (!published || published.equals(candidate)) return published;
+
+  const [a, b] = await Promise.all([inspectPng(published), inspectPng(candidate)]);
+  assert(a.info.width === b.info.width && a.info.height === b.info.height && a.sha256Rgba === b.sha256Rgba,
+    `${file}: RGBA or dimensions changed; published PNG left untouched.`);
+  const encodingOnly = `${file}: PNG bytes differ (encoding only; identical RGBA)`;
+  assert(!exact, `${encodingOnly}; historical PNG must match bit for bit.`);
+  console.warn(`WARN ${encodingOnly}; keeping published file.`);
+  return published;
 }
 
 export async function checkMosaic(png, pixels, { size: n, seamless, seamlessMode }) {

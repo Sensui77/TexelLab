@@ -29,7 +29,9 @@
           "changedPixels": 32201
         }
       },
-      "sha256": "57e5fbb853a26b6ebb40fd457f57c8d4ea5be7e9c871a7727a1d16c9286bb2da"
+      "sha256Rgba": "574472ecbd90c26a6b55ed3f386d9773bbf20fb297fb7da717fbdafbce523ef3",
+      "sha256Png": "57e5fbb853a26b6ebb40fd457f57c8d4ea5be7e9c871a7727a1d16c9286bb2da",
+      "sha256PngCli": "57e5fbb853a26b6ebb40fd457f57c8d4ea5be7e9c871a7727a1d16c9286bb2da"
     },
     {
       "material": "Pedra com musgo",
@@ -48,18 +50,20 @@
       "painting": {
         "strokes": {
           "amount": 74,
-          "changedPixels": 20743
+          "changedPixels": 21390
         },
         "ink": {
           "amount": 68,
-          "changedPixels": 9402
+          "changedPixels": 9873
         },
         "volume": {
           "amount": 92,
-          "changedPixels": 42182
+          "changedPixels": 41558
         }
       },
-      "sha256": "34a1ec645079f95c50759510018fdca3919521ae6b85f9373eb8b81b1562fc92"
+      "sha256Rgba": "2b4f8d556e2d29a87828d26cc3b8958f2bb9170872140535fcb267ae2643b076",
+      "sha256Png": "173ab0661d6e43ea29fff01a8ffc0ea0231a6a1a8415d46c52f95119c4db8899",
+      "sha256PngCli": "c7ab3885b32f5c6912b8da9c45ebbf659c100c2bddbc88caa95138d51cc20493"
     },
     {
       "material": "Madeira rústica",
@@ -78,18 +82,20 @@
       "painting": {
         "strokes": {
           "amount": 81,
-          "changedPixels": 30526
+          "changedPixels": 30495
         },
         "ink": {
           "amount": 54,
-          "changedPixels": 5132
+          "changedPixels": 5102
         },
         "volume": {
           "amount": 58,
-          "changedPixels": 30797
+          "changedPixels": 30751
         }
       },
-      "sha256": "5d0393e41bb52143e2ae1634071be44a30c4560ed339eac8d986b25dc7d4937a"
+      "sha256Rgba": "329fd2e013b6718c24553b4620222c9903983482783e90bb07e0630d45a1081a",
+      "sha256Png": "c54eccb26df9f32ec08e73b15e0343e71aff6ca94238da6c29b245fba8a31f8b",
+      "sha256PngCli": "9486c5124d8eeb2c31ca94fd65afcce80a021a6f9eb671969a579f85c808eb9c"
     },
     {
       "material": "Azulejo floral",
@@ -119,7 +125,9 @@
           "changedPixels": 2139
         }
       },
-      "sha256": "e81cfab7aa339537aeb92151455bfea85d76d535317fe1c419938d2d09a99882"
+      "sha256Rgba": "565b61f511c72ccfcaf5d4e04e12d16c743eafd7c12fd267efb042c346778d05",
+      "sha256Png": "e81cfab7aa339537aeb92151455bfea85d76d535317fe1c419938d2d09a99882",
+      "sha256PngCli": "e81cfab7aa339537aeb92151455bfea85d76d535317fe1c419938d2d09a99882"
     },
     {
       "material": "Metal oxidado",
@@ -138,18 +146,20 @@
       "painting": {
         "strokes": {
           "amount": 68,
-          "changedPixels": 15941
+          "changedPixels": 15877
         },
         "ink": {
           "amount": 59,
-          "changedPixels": 6195
+          "changedPixels": 6294
         },
         "volume": {
           "amount": 41,
-          "changedPixels": 13145
+          "changedPixels": 13089
         }
       },
-      "sha256": "46edcf5829fe1eef807b07e42abc587017a52c6fcef6490321ae2b61c34385ea"
+      "sha256Rgba": "3baae8bdf2d198ed81e427f211a294a3451736ee51f62c37324c9c306339ed5b",
+      "sha256Png": "083e9e25464ef51440dbac5b4f17ea788c917d6dd667d6d654341c924180286c",
+      "sha256PngCli": "411060147aa0caa57de2e82e73c53bdce0144fbc791b3772eb852df0553dd6fb"
     },
     {
       "material": "Reboco antigo",
@@ -179,7 +189,9 @@
           "changedPixels": 10026
         }
       },
-      "sha256": "2446b10498b15d62a0a2bebb755826277a8a7a920c16d9cf2a0efbc49bbea174"
+      "sha256Rgba": "da20c46f7630b024da8deba913a5e2908e29e09da625c0a7424ab75affd71892",
+      "sha256Png": "2446b10498b15d62a0a2bebb755826277a8a7a920c16d9cf2a0efbc49bbea174",
+      "sha256PngCli": "2446b10498b15d62a0a2bebb755826277a8a7a920c16d9cf2a0efbc49bbea174"
     }
   ],
   "compatibility": [

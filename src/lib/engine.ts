@@ -1,32 +1,47 @@
 import EngineWorker from '../../pipeline/worker.mjs?import&worker&inline'
-import { renderTexture } from '../../pipeline/browser.mjs'
+import { loadPreparedRgba, renderTexture, type RenderJob } from '../../pipeline/browser.mjs'
 import { cropRect, ENGINE_VERSION } from '../../pipeline/engine.mjs'
 import type { Recipe } from '../types'
 import { loadImage } from './files'
 
 export { ENGINE_VERSION }
 
-export interface RenderJob { source: string; height: string | null; recipe: Recipe }
-export interface RenderResult { blob: Blob; colors: number }
+type RenderResult = Awaited<ReturnType<typeof renderTexture>>
+
+const inputs = new Map<string, Promise<Uint8ClampedArray | undefined>>()
+function preparedInput(url: string, size: number) {
+  if (location.protocol === 'file:' || typeof DecompressionStream === 'undefined') return Promise.resolve(undefined)
+  const existing = inputs.get(url)
+  if (existing) return existing
+  const pending = loadPreparedRgba(url, size).catch(() => { inputs.delete(url); return undefined })
+  inputs.set(url, pending)
+  return pending
+}
 
 // The worker keeps the page responsive. If the browser refuses to start it,
 // the same engine runs on the page. Returns a function that cancels the job.
-export function render(job: RenderJob, done: (result: RenderResult | null) => void) {
+export function render(job: RenderJob, done: (result: RenderResult | null) => void, preparedUrl?: string) {
   let active = true, worker: Worker | null = null
   const finish = (result: RenderResult | null) => { if (active) { active = false; done(result) } }
-  const onPage = () => {
-    worker?.terminate(); worker = null
-    if (active) renderTexture(job).then(finish, () => finish(null))
-  }
-  try {
-    worker = new EngineWorker()
-    worker.onmessage = ({ data }: MessageEvent<RenderResult & { error?: string }>) => {
+  const start = (input: RenderJob) => {
+    if (!active) return
+    const onPage = () => {
       worker?.terminate(); worker = null
-      if (data.error) onPage(); else finish(data)
+      if (active) renderTexture(input).then(finish, () => finish(null))
     }
-    worker.onerror = onPage
-    worker.postMessage(job)
-  } catch { onPage() }
+    try {
+      worker = new EngineWorker()
+      worker.onmessage = ({ data }: MessageEvent<RenderResult & { error?: string }>) => {
+        worker?.terminate(); worker = null
+        if (data.error) onPage(); else finish(data)
+      }
+      worker.onerror = onPage
+      // Clone, rather than transfer, so the cache survives each canceled or completed job.
+      worker.postMessage(input)
+    } catch { onPage() }
+  }
+  if (preparedUrl) preparedInput(preparedUrl, job.recipe.size * 2).then(preparedRgba => start({ ...job, preparedRgba }))
+  else start(job)
   return () => { active = false; worker?.terminate() }
 }
 

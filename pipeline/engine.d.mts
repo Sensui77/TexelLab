@@ -31,6 +31,7 @@ export interface EngineRecipe {
   flatBrickFallback?: boolean
   seamlessMode?: SeamlessMode
   paintingMode?: PaintingMode
+  linearDownsample?: boolean
 }
 
 export interface CropOptions { zoom?: number; cropX?: number; cropY?: number }

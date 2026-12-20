@@ -3,15 +3,19 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { stylize, gpl, cropRect, isPalette, resizePalette, normalizeRecipe, ENGINE_VERSION } from './engine.mjs';
+import { resampleLinearRgba } from './resample.mjs';
 
 // Decodes at twice the output size. Zoom 2 and 4 cut a sub-block of the source first.
 export async function decodeFile(file, recipe) {
   const n = recipe.size, { zoom, cropX, cropY } = normalizeRecipe(recipe);
-  if (zoom === 1 && cropX === 0.5 && cropY === 0.5)
+  const linear = recipe.linearDownsample === true;
+  if (!linear && zoom === 1 && cropX === 0.5 && cropY === 0.5)
     return sharp(file).rotate().resize(n * 2, n * 2, { fit: 'cover', position: 'centre' })
       .toColourspace('srgb').ensureAlpha().raw().toBuffer();
   const { data, info } = await sharp(file).rotate().toColourspace('srgb').ensureAlpha().raw().toBuffer({ resolveWithObject: true });
-  const { left, top, side } = cropRect(info.width, info.height, recipe);
+  const crop = cropRect(info.width, info.height, recipe);
+  if (linear) return Buffer.from(resampleLinearRgba(data, info.width, crop, n * 2).buffer);
+  const { left, top, side } = crop;
   return sharp(data, { raw: { width: info.width, height: info.height, channels: info.channels } })
     .extract({ left, top, width: side, height: side }).resize(n * 2, n * 2, { fit: 'fill' }).raw().toBuffer();
 }
@@ -51,6 +55,7 @@ node cli.mjs --input photo.jpg [--preset brick|stone|wood|tile|metal|plaster] [-
   --size 64|128|256|512     tamanho do tile
   --zoom 1|2|4              recorta um sub-bloco da origem antes de reduzir
   --crop-x 0..1 --crop-y 0..1   posição do recorte (0.5 = centro)
+  --linear-downsample      reduz a entrada em luz linear (padrão: desativado)
   --delight [0..100]        uniformização macro de brilho (sem valor: 55)
   --simplify 0..100         tamanho das formas (Kuwahara)
   --calm 0..100             zona morta: achata o que é calmo antes do filtro
@@ -84,10 +89,16 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     const amounts = ['simplify', 'dither', 'relief', 'calm', 'grain', 'grout', 'brush', 'ao', 'strokes', 'ink', 'volume'];
     for (const key of ['size', 'zoom', ...amounts])
       if (args.includes('--' + key)) recipe[key] = Number(get('--' + key));
-    if (args.includes('--delight')) recipe.delight = /^\d+(\.\d+)?$/.test(get('--delight') || '') ? Number(get('--delight')) : 55;
+    if (args.includes('--delight')) {
+      const arg = get('--delight');
+      // Only long options delimit an omitted value; a negative number is explicit.
+      const value = arg === undefined || /^--[a-z]/i.test(arg) ? '55' : arg.trim();
+      recipe.delight = value ? Number(value) : NaN;
+    }
     for (const key of [...amounts, 'delight']) {
       const value = key === 'delight' && recipe[key] === true ? 55 : Number(recipe[key] ?? 0);
-      if (!Number.isFinite(value) || value < 0 || value > 100) throw Error('Invalid ' + key);
+      if (!Number.isFinite(value) || value < 0 || value > 100)
+        throw Error(key === 'delight' ? 'Invalid --delight: expected a finite number from 0 to 100.' : 'Invalid ' + key);
     }
     if (![1, 2, 4].includes(Number(recipe.zoom ?? 1))) throw Error('Invalid zoom');
     for (const [flag, key] of [['--crop-x', 'cropX'], ['--crop-y', 'cropY']]) if (get(flag) !== undefined) {
@@ -108,6 +119,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       const count = args.includes('--colors') ? Number(get('--colors')) : recipe.palette.length;
       Object.assign(recipe, resizePalette(recipe, count));
     }
+    if (args.includes('--linear-downsample')) recipe.linearDownsample = true;
     if (args.includes('--seamless')) recipe.seamless = true;
     if (args.includes('--no-seamless')) recipe.seamless = false;
     const { result } = await renderFile(get('--input'), get('--height'), recipe, get('--out') || 'output');

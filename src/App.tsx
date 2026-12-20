@@ -32,9 +32,13 @@ export default function App() {
   const material = materials.find(m => m.id === activeId) || presets[0]
   const index = materials.indexOf(material)
   const recipe = useMemo(() => mergeRecipe(material, recipes[material.id]), [recipes, material])
+  const baseRecipe = useMemo(() => getRecipe(material), [material])
   const renderKey = recipeKey(material.id, recipe)
   const legacy = legacyRenders.get(renderKey)
-  const defaultResult = Boolean(legacy) || (Boolean(material.result) && renderKey === recipeKey(material.id, getRecipe(material)))
+  const defaultResult = Boolean(legacy) || (Boolean(material.result) && renderKey === recipeKey(material.id, baseRecipe))
+  const preparedUrl = !material.custom && material.heightMap &&
+    recipe.size === baseRecipe.size && recipe.zoom === baseRecipe.zoom && recipe.cropX === baseRecipe.cropX && recipe.cropY === baseRecipe.cropY
+    ? `./materials/${material.id}/engine-2x${recipe.linearDownsample ? '-linear' : ''}.rgba.gz` : undefined
   const current = !defaultResult && rendered.key === renderKey
   const busy = !defaultResult && !current
   // While a new render is on its way, the last one of this material stays on screen.
@@ -76,15 +80,15 @@ export default function App() {
         liveUrl.current = url
         setRendered({ key: renderKey, id: material.id, url, colors: output.colors, error: '' })
         if (previous) window.setTimeout(() => URL.revokeObjectURL(previous), 4000)
-        if (material.custom && !material.result && JSON.stringify(recipe) === JSON.stringify(getRecipe(material))) {
+        if (material.custom && !material.result && renderKey === recipeKey(material.id, baseRecipe)) {
           const reader = new FileReader()
           reader.onload = () => setCustom(items => items.map(m => m.id === material.id ? { ...m, result: String(reader.result), usedColors: output.colors } : m))
           reader.readAsDataURL(output.blob)
         }
-      })
+      }, preparedUrl)
     }, 90)
     return () => { window.clearTimeout(timer); cancel() }
-  }, [defaultResult, material, recipe, renderKey])
+  }, [baseRecipe, defaultResult, material, preparedUrl, recipe, renderKey])
   useEffect(() => {
     if (recipe.zoom === 1) return
     let active = true, url = ''

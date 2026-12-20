@@ -24,7 +24,8 @@ O mapa de altura é opcional e deve estar alinhado ao albedo. Sem ele, o relevo 
 | --- | --- | --- | --- |
 | `size` | `--size` | 64, 128, 256, 512 | Lado do tile. A origem é lida em 2× esse tamanho. |
 | `zoom`, `cropX`, `cropY` | `--zoom`, `--crop-x`, `--crop-y` | 1, 2, 4 e 0..1 | Bloco da origem que vira o tile: o lado inteiro, a metade ou um quarto. 0.5 centraliza. |
-| `delight` | `--delight [n]` | 0..100 | Uniformização macro do brilho. Sem valor, 55 (o `true` da 2.0). |
+| `delight` | `--delight [n]` | 0..100 | Uniformização macro do brilho. Sem valor, 55 (o `true` da 2.0). Um valor explícito deve ser um número finito na faixa. |
+| `linearDownsample` | `--linear-downsample` | sim/não | Reduz cor e altura por média de área em luz linear, convertendo de volta a sRGB para o motor. Ausente ou `false` mantém a redução legada. |
 | `calm` | `--calm` | 0..100 | Zona morta: limiar de 0 a 0,10 em OKLab abaixo do qual a superfície é achatada. |
 | `simplify` | `--simplify` | 0..100 | Raio do Kuwahara. |
 | `grain`, `grainAxis` | `--grain`, `--grain-axis` | 0..100, auto/x/y/local | Janela até 5× mais longa na fibra. Local acompanha a tangente de cada borda. |
@@ -82,12 +83,16 @@ No Godot, use filtro Nearest, mipmaps desativados para a escala pixel-perfect pr
 
 ## No navegador
 
-`browser.mjs` decodifica com Canvas, aplica o mesmo recorte do CLI e chama o motor; `worker.mjs` executa isso fora da página. A redução inicial do Canvas não é idêntica à do Sharp, então alguns pixels podem diferir entre os dois.
+`browser.mjs` aplica o recorte e chama o motor; `worker.mjs` executa isso fora da página. Nos seis estudos servidos via HTTP, as edições com recorte e tamanho do preset reutilizam o RGBA 2× que o CLI preparou para o modo de redução escolhido. O arquivo compactado é lido sob demanda, sem fazer parte do HTML.
+
+Para outros recortes ou tamanhos, fotos importadas ou quando o RGBA preparado não está disponível, a entrada é decodificada com Canvas. A redução legada do Canvas não é idêntica à do Sharp. Com `linearDownsample: true`, ambos decodificam sem reduzir e depois usam o mesmo `resample.mjs`; diferenças de decodificação ou entre as fontes JPEG e WebP ainda podem afetar os pixels.
 
 Em **Ajustes avançados > Carregar receita JSON**, abra o arquivo de uma edição do mesmo perfil de material. Receitas antigas com 4 a 7 tons preservam as cores originais. Para redimensionar uma paleta, escolha de 8 a 16 tons. Nos estudos incluídos, a correspondência exata com uma receita de referência recupera o PNG verificado sem nova reamostragem.
 
 ## Verificação
 
-Os seis resultados incluídos na coleção foram reabertos para conferir dimensões e cores exatas. Uma segunda execução confere determinismo. `painting` no relatório indica quantos índices mudam ao desligar cada operação isoladamente. As 18 receitas de referência 2.0, 2.1 e 2.2 são reprocessadas com controles ausentes e zerados. Os testes comparam hashes SHA-256 das entradas, dos pixels RGBA e dos PNGs. A referência adicional `scripts/baseline-2.6.json` foi renderizada pelo motor da main original (`a100b8e`) e fixa os hashes RGBA/PNG dos seis presets sem as opções. Use as versões de Node e Sharp do projeto ao verificar os arquivos. A qualidade estética ainda exige avaliação visual.
+Os seis resultados incluídos na coleção foram reabertos para conferir dimensões e cores exatas. Uma segunda execução confere determinismo. `painting` no relatório indica quantos índices mudam ao desligar cada operação isoladamente. As 18 receitas de referência 2.0, 2.1 e 2.2 são reprocessadas com controles ausentes e zerados. Os testes comparam hashes SHA-256 das entradas, dos pixels RGBA e dos PNGs. A referência adicional `scripts/baseline-2.6.json` foi renderizada pelo motor da main original (`a100b8e`) e fixa os hashes RGBA/PNG dos seis presets sem as opções.
+
+No relatório, `sha256Rgba` identifica os pixels decodificados, `sha256Png` identifica o PNG publicado e `sha256PngCli` identifica os bytes gerados pelo CLI. Uma diferença só na codificação não substitui o PNG publicado. Use as versões de Node e Sharp do projeto ao verificar os arquivos. A qualidade estética ainda exige avaliação visual.
 
 Fontes CC0: Poly Haven (cinco materiais) e TextureCan (azulejo Tiles 0097). Autores, URLs de origem e checksums ficam no `source.json` de cada material. Não há geração por IA nem chamadas a serviços de terceiros ao editar as texturas.
