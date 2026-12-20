@@ -1,10 +1,12 @@
-import { isPalette, normalizeRecipe, type GrainAxis } from '../pipeline/engine.mjs'
+import { isPalette, normalizeRecipe, type EngineRecipe, type GrainAxis } from '../pipeline/engine.mjs'
 
 export type Page = 'lab' | 'pipeline' | 'library'
 export type View = 'compare' | 'mosaic' | 'result'
 export type { GrainAxis }
 
-export interface Recipe {
+type RecipeOptions = Pick<EngineRecipe, 'heightPolarity' | 'unifiedLight' | 'flatBrickFallback' | 'seamlessMode' | 'paintingMode'>
+
+export interface Recipe extends RecipeOptions {
   profile: string
   size: number
   zoom: number
@@ -28,7 +30,7 @@ export interface Recipe {
   seamless: boolean
 }
 
-export interface Material {
+export interface Material extends RecipeOptions {
   id: string
   name: string
   category: string
@@ -69,7 +71,8 @@ export function getRecipe(m: Material): Recipe {
 // passes to zero in the same way as the CLI, including boolean Delight from 2.0.
 export function mergeRecipe(m: Material, stored?: Partial<Record<keyof Recipe, unknown>> | null): Recipe {
   const source = stored && typeof stored === 'object' ? stored : m
-  const { zoom, cropX, cropY, delight, calm, grain, grainAxis, grout, ao, brush, strokes, ink, volume, splitAt, seamless } = normalizeRecipe(source)
+  const { zoom, cropX, cropY, delight, calm, grain, grainAxis, grout, ao, brush, strokes, ink, volume, splitAt, seamless,
+    heightPolarity, unifiedLight, flatBrickFallback, seamlessMode, paintingMode } = normalizeRecipe(source)
   const amount = (key: 'simplify' | 'relief' | 'dither') => {
     const value = source[key]
     return typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.min(100, value)) : m[key]
@@ -79,6 +82,7 @@ export function mergeRecipe(m: Material, stored?: Partial<Record<keyof Recipe, u
     size: typeof source.size === 'number' && [64, 128, 256, 512].includes(source.size) ? source.size : m.size,
     zoom, cropX, cropY, delight, calm, simplify: amount('simplify'), grain, grainAxis,
     relief: amount('relief'), ao, grout, dither: amount('dither'), brush, strokes, ink, volume, splitAt, seamless,
+    heightPolarity, unifiedLight, flatBrickFallback, seamlessMode, paintingMode,
     palette: [...(isPalette(source.palette) ? source.palette : m.palette)],
   }
 }

@@ -38,9 +38,21 @@ O mapa de altura é opcional e deve estar alinhado ao albedo. Sem ele, o relevo 
 | `brush` | `--brush` | 0..100 | Mistura do limiar Bayer (0) com a máscara de cerdas secas (100). |
 | `palette` | `--colors` ou `--palette` | 8..16 | Redimensiona a rampa ou recebe as cores `#rrggbb` em ordem, separadas por vírgula e entre aspas. |
 | `splitAt` | automático | 0 ou índice | Início da segunda sub-rampa, contando do zero. Ao editar pedra ou metal, o Inspector e o CLI gravam o índice para aproveitar também a última cor de uma paleta ímpar. Ausente ou zero mantém as duas metades truncadas da 2.1. |
-| `seamless` | `--seamless` / `--no-seamless` | sim/não | Aproxima e iguala as bordas opostas em uma faixa de 6%. Desligado nos seis estudos porque as entradas 1K CC0 (e o recorte 4× centralizado do azulejo) já repetem perfeitamente sem borrar as bordas. |
+| `seamless` | `--seamless` / `--no-seamless` | sim/não | Aproxima as bordas opostas em uma faixa de 6% e, no modo legado, iguala os pixels extremos. Desligado nos seis estudos porque as entradas 1K CC0 (e o recorte 4× centralizado do azulejo) já repetem perfeitamente sem borrar as bordas. |
 
-Para reproduzir uma receita, use `--recipe` e os arquivos de origem correspondentes. Os parâmetros explícitos da linha de comando têm prioridade. `strokes`, `ink` e `volume` ausentes ou em zero não executam os passes da 2.6 e mantêm compatibilidade bit a bit com as 18 receitas de referência 2.0, 2.1 e 2.2. Para a 2.0, 2.1 e 2.2, use o JSON da época: campos ausentes não herdam valores do preset atual. `grainAxis: "local"` só atua se `grain` for positivo.
+Para reproduzir uma receita, use `--recipe` e os arquivos de origem correspondentes. Os parâmetros explícitos da linha de comando têm prioridade. Em `paintingMode: "auto"` (o padrão), `strokes`, `ink` e `volume` todos ausentes ou em zero não executam os passes de pintura. Para a 2.0, 2.1 e 2.2, use o JSON da época: campos ausentes não herdam valores do preset atual. `grainAxis: "local"` só atua se `grain` for positivo.
+
+### Opções no JSON
+
+Acrescente estes campos a uma receita existente e abra o arquivo na interface ou com `--recipe`. Se omitidos, os resultados da 2.6 não mudam.
+
+| Campo | Padrão | Efeito |
+| --- | --- | --- |
+| `heightPolarity` | Ausente (legado) | Em `"auto"`, detecta uma teia elevada ou, na pedra, anticorrelação com a luminância em mapas não planos. `"normal"` não inverte; `"inverted"` aplica `h = 1 - h`. Ao definir o campo, o guia de pintura, o relevo, a oclusão, a segmentação dos blocos e a sombra usam a mesma orientação, sem nova inversão. Sem mapa, a estimativa tonal não muda. |
+| `unifiedLight` | `false` | Em `true`, usa o eixo `(0.56, 0.83)` no relevo e no volume por bloco. O *ray-march* caminha em direção à luz `(-0.56, -0.83)` e a rebatida ilumina a borda oposta. |
+| `flatBrickFallback` | `false` | Em `true`, só `brick` descarta o mapa se `P96.5 - P3.5 < 0.04` na amostra de altura reduzida. Todos os passes usam a rota sem mapa, inclusive a zona morta. Um mapa raso em `tile` continua válido. |
+| `seamlessMode` | `"legacy"` | Com `seamless: true`, `"periodic"` mantém a aproximação de bordas, mas dispensa a cópia final da linha e coluna iniciais. |
+| `paintingMode` | `"auto"` | `"on"` mantém a preparação e a limpeza de pintura mesmo quando `strokes`, `ink` e `volume` são zero. Só os passes com valor positivo atuam. `"off"` ignora os três valores. `"auto"` infere o modo como na 2.6. |
 
 ## Etapas
 
@@ -60,6 +72,8 @@ Para reproduzir uma receita, use `--recipe` e os arquivos de origem corresponden
 
 Os filtros, o campo de tangentes, o mapa de detalhe e todas as grades de ruído dão a volta nas bordas do tile. Como as seis entradas 1K CC0 já são periódicas — incluindo o Azulejo floral no recorte 4× alinhado ao rejunte (`cropX: 0.5, cropY: 0.5`, fechando 2 × 2 flores inteiras) — os presets atuais usam `seamless: false` para não borrar 6% das bordas. Para fotos comuns ou recortes que não se repetem sozinhos, ative `--seamless` (ou **Costurar bordas** na interface) para aproximar as bordas em 6% e igualar os pixels extremos após a quantização. Confira sempre o mosaico 3×3.
 
+Para evitar a faixa duplicada de 1 px sem desligar a aproximação inicial, use `"seamlessMode": "periodic"`. Nesse modo, os pixels extremos são vizinhos no mosaico e não precisam ser idênticos.
+
 ## Retoque e Godot
 
 Importe a GPL no Aseprite ou no Krita. Pinte em uma camada nova: quebre repetições, conecte pequenas formas e escolha as quinas importantes, em vez de contornar tudo. As referências são uma direção artística, não uma meta de cópia automática. Retoques manuais não foram usados para mascarar os resultados da coleção.
@@ -74,6 +88,6 @@ Em **Ajustes avançados > Carregar receita JSON**, abra o arquivo de uma ediçã
 
 ## Verificação
 
-Os seis resultados incluídos na coleção foram reabertos para conferir dimensões e cores exatas. Uma segunda execução confere determinismo. `painting` no relatório indica quantos índices mudam ao desligar cada operação isoladamente. As 18 receitas de referência 2.0, 2.1 e 2.2 são reprocessadas com controles ausentes e zerados. Os testes comparam hashes SHA-256 das entradas, dos pixels RGBA e dos PNGs. Use as versões de Node e Sharp do projeto ao verificar os arquivos. A qualidade estética ainda exige avaliação visual.
+Os seis resultados incluídos na coleção foram reabertos para conferir dimensões e cores exatas. Uma segunda execução confere determinismo. `painting` no relatório indica quantos índices mudam ao desligar cada operação isoladamente. As 18 receitas de referência 2.0, 2.1 e 2.2 são reprocessadas com controles ausentes e zerados. Os testes comparam hashes SHA-256 das entradas, dos pixels RGBA e dos PNGs. A referência adicional `scripts/baseline-2.6.json` foi renderizada pelo motor da main original (`a100b8e`) e fixa os hashes RGBA/PNG dos seis presets sem as opções. Use as versões de Node e Sharp do projeto ao verificar os arquivos. A qualidade estética ainda exige avaliação visual.
 
 Fontes CC0: Poly Haven (cinco materiais) e TextureCan (azulejo Tiles 0097). Autores, URLs de origem e checksums ficam no `source.json` de cada material. Não há geração por IA nem chamadas a serviços de terceiros ao editar as texturas.

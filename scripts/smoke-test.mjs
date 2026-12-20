@@ -246,6 +246,34 @@ try {
   await page.getByRole('button', { name: 'Restaurar parâmetros', exact: true }).click();
   pass('JSON import restores 2.0, 2.2 toggle parity, short ramps and 2.6 and rejects incompatible or invalid recipes');
 
+  const options = { heightPolarity: 'normal', unifiedLight: true, flatBrickFallback: true, seamlessMode: 'periodic', paintingMode: 'on' };
+  await importRecipe({ ...saved, ...options, unifiedLight: 'true' });
+  await page.getByRole('alert').filter({ hasText: 'unifiedLight' }).waitFor();
+  await importRecipe({ ...saved, ...options, strokes: 0, ink: 0, volume: 0 });
+  await page.waitForFunction(() => JSON.parse(localStorage.getItem('texellab.2.recipes')).brick?.paintingMode === 'on');
+  assert.equal(await painting.getAttribute('aria-checked'), 'true');
+  for (const [name] of paints) assert.equal(await slider(name).inputValue(), '0');
+  await slider('Pinceladas').fill('25');
+  const forced = await snapshot();
+  await page.getByRole('button', { name: 'Exportar textura', exact: true }).click();
+  await page.getByRole('radio', { name: /Pacote completo/ }).check();
+  const optedInZip = unzipSync(await download('browser-opt-in', page.getByRole('button', { name: 'Baixar ZIP' }), '.zip'));
+  const optedInRecipe = JSON.parse(text(optedInZip['recipe.json']));
+  for (const [key, value] of Object.entries(options)) assert.equal(optedInRecipe[key], value, `Dropped ${key} on export`);
+  const periodicPng = await checkPng(optedInZip['illustrated.png'], optedInRecipe);
+  await checkMosaic(optedInZip['mosaic-3x3.png'], periodicPng.pixels, optedInRecipe);
+  await page.reload(); await page.waitForLoadState('networkidle');
+  await advanced();
+  assert.equal(await snapshot(), forced, 'Reload changed the opted-in recipe');
+  await painting.click();
+  assert.equal(await painting.getAttribute('aria-checked'), 'false');
+  assert.equal(await slider('Pinceladas').inputValue(), '25');
+  assert.notEqual(await snapshot(), forced);
+  await painting.click();
+  assert.equal(await snapshot(), forced);
+  await page.getByRole('button', { name: 'Restaurar parâmetros', exact: true }).click();
+  pass('Opt-in JSON fields round-trip, periodic mosaics export, and the explicit paint switch retains amounts');
+
   await page.getByRole('button', { name: 'Abrir Pedra com musgo', exact: true }).click();
   await countPicker.selectOption('15');
   await page.getByLabel('Cor 15 da paleta', { exact: true }).fill('#b5ce86');
@@ -299,7 +327,8 @@ try {
   await page.getByRole('button', { name: 'Ver relatório de testes' }).click(); assert.equal(await page.locator('.report-table>div').count(), 6);
   const report = JSON.parse(text(await download('test-report', page.getByRole('link', { name: 'Baixar relatório JSON' }), '.json')));
   assert.equal(report.tests.length, 6);
-  assert(report.tests.every((t, i) => t.mosaic === '9 identical tiles' && t.oppositeEdges === (materials[i].seamless ? 'identical' : 'periodic')));
+  assert(report.tests.every((t, i) => t.mosaic === '9 identical tiles' &&
+    t.oppositeEdges === (materials[i].seamless && materials[i].seamlessMode !== 'periodic' ? 'identical' : 'periodic')));
   assert.equal(report.engine, 'TexelLab 2.6');
   for (const version of ['2.0', '2.1', '2.2'])
     assert.equal(report.compatibility.filter(t => t.recipe === version && t.pixels === 'identical' && t.png === 'identical').length, 6);

@@ -14,13 +14,13 @@ export async function checkPng(png, { size, palette }) {
   return { pixels: data, colors: actual.size };
 }
 
-export async function checkMosaic(png, pixels, { size: n, seamless }) {
+export async function checkMosaic(png, pixels, { size: n, seamless, seamlessMode }) {
   const { data, info } = await sharp(png).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
   assert.deepEqual([info.width, info.height, info.channels], [n * 3, n * 3, 4]);
   const stride = n * 4;
   for (let y = 0; y < n; y++) {
     const row = pixels.subarray(y * stride, (y + 1) * stride);
-    if (seamless) {
+    if (seamless && seamlessMode !== 'periodic') {
       assert.equal(row.readUInt32BE(0), row.readUInt32BE(stride - 4), `Left/right seam at y=${y}`);
       assert.equal(pixels.readUInt32BE(y * 4), pixels.readUInt32BE((n - 1) * stride + y * 4), `Top/bottom seam at x=${y}`);
     }

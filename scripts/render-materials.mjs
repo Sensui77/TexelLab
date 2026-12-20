@@ -48,7 +48,9 @@ for (const version of ['2.0', '2.1', '2.2']) {
 }
 
 checkEffects();
+await checkRecipeOptions();
 
+const baseline26 = JSON.parse(await fs.readFile('scripts/baseline-2.6.json', 'utf8'));
 for (const preset of presets) {
   const directory = `public/materials/${preset.id}`;
   const source = JSON.parse(await fs.readFile(`${directory}/source.json`, 'utf8'));
@@ -59,9 +61,14 @@ for (const preset of presets) {
   const { pixels, colors } = await checkPng(encoded, preset);
   assert(colors >= 4 && colors === result.usedColors);
   assert(pixels.equals(Buffer.from(result.pixels)), 'Encoding changed a pixel');
+  const sha256 = hash('sha256', encoded);
+  assert.equal(hash('sha256', result.pixels), baseline26.pixels[preset.id], `${preset.name}: changed 2.6 RGBA`);
+  assert.equal(sha256, baseline26.png[preset.id], `${preset.name}: changed 2.6 PNG`);
   const again = stylize(rgb, height, preset);
   assert.deepEqual(again.pixels, result.pixels);
   assert.deepEqual(again.indices, result.indices);
+  const neutral = stylize(rgb, height, { ...preset, unifiedLight: false, flatBrickFallback: false, seamlessMode: 'legacy', paintingMode: 'auto' });
+  assert.deepEqual(neutral.indices, result.indices, `${preset.name}: explicit defaults changed the 2.6 output`);
   const painting = {};
   for (const key of Object.keys(noPaint)) {
     const without = stylize(rgb, height, { ...preset, [key]: 0 });
@@ -75,7 +82,7 @@ for (const preset of presets) {
   assert.deepEqual(JSON.parse(await fs.readFile(`${directory}/recipe.json`, 'utf8')), preset);
   tests.push({ material: preset.name, dimensions: [preset.size, preset.size], zoom: preset.zoom || 1, colors,
     sourceChecksum: 'verified', palette: 'exact', paletteLength: preset.palette.length, deterministic: true,
-    mosaic: '9 identical tiles', oppositeEdges: preset.seamless ? 'identical' : 'periodic', painting, sha256: hash('sha256', encoded) });
+    mosaic: '9 identical tiles', oppositeEdges: preset.seamless && preset.seamlessMode !== 'periodic' ? 'identical' : 'periodic', painting, sha256 });
   materials.push({ ...preset, source, usedColors: colors });
 
   // Web copies of the inputs. They are bundled into the page, so the built index.html works on its own.
@@ -87,7 +94,7 @@ for (const preset of presets) {
 
   for (const file of ['original.jpg', 'height.jpg', 'illustrated.png', 'preview.png', 'mosaic.png', 'palette.gpl', 'recipe.json', 'source.json'])
     bundle[`${preset.id}/${file}`] = await fs.readFile(path.join(directory, file));
-  console.log('PASS', preset.name, `${preset.size}x${preset.size}`, `${colors}/${preset.palette.length} exact colors`, 'deterministic, mosaic and seams verified');
+  console.log('PASS', preset.name, `${preset.size}x${preset.size}`, `${colors}/${preset.palette.length} exact colors`, 'identical 2.6 RGBA and PNG, deterministic, mosaic and seams verified');
 }
 
 // Also keep direct public URLs in sync with the worker and the downloadable source ZIP.
@@ -147,6 +154,45 @@ async function checkCli(version, baseline) {
     }
     console.log('PASS CLI', version, 'replay and parameter validation');
   } finally { await fs.rm(dir, { recursive: true, force: true }); }
+}
+
+async function checkRecipeOptions() {
+  const [stone, brick, tile, wood] = await Promise.all(['stone', 'brick', 'tile', 'wood'].map(async id => {
+    const preset = presets.find(r => r.id === id), dir = `public/materials/${id}`;
+    const [rgb, height] = await Promise.all([decodeFile(`${dir}/original.jpg`, preset), decodeFile(`${dir}/height.jpg`, preset)]);
+    return { height, run: (opts, map = height) => stylize(rgb, map, { ...preset, ...opts }).indices };
+  }));
+
+  const complemented = stone.height.map((v, i) => i % 4 === 3 ? v : 255 - v);
+  for (const opts of [{ unifiedLight: true }, noPaint, { ...noPaint, volume: 100, relief: 0, ao: 0 }]) {
+    // Isolate the non-paint relief/AO and the guide/block/ray paths as well as testing them together.
+    const normal = stone.run({ ...opts, heightPolarity: 'normal' }, complemented);
+    assert.deepEqual(stone.run({ ...opts, heightPolarity: 'inverted' }), normal);
+    assert.deepEqual(stone.run({ ...opts, heightPolarity: 'auto' }), normal);
+    assert.deepEqual(stone.run({ ...opts, heightPolarity: 'auto' }, complemented), normal);
+    assert.notDeepEqual(stone.run({ ...opts, heightPolarity: 'normal' }), normal, 'Explicit normal polarity was ignored');
+    assert.notDeepEqual(stone.run(opts), normal, 'Missing polarity did not retain the legacy path');
+  }
+  console.log('PASS stone height polarity shared by relief, AO, painting guide, block shading and ray marching');
+
+  const flat128 = brick.height.map((_, i) => i % 4 === 3 ? 255 : 128);
+  const tonal = brick.run({ calm: 55 }, null), flatBrickFallback = { flatBrickFallback: true };
+  assert.deepEqual(brick.run({ calm: 55, ...flatBrickFallback }, flat128), tonal, 'Flat brick did not take the complete no-map path');
+  assert.notDeepEqual(brick.run({ calm: 55 }, flat128), tonal, 'Flat brick fallback must be opt-in');
+  assert.deepEqual(brick.run(flatBrickFallback), brick.run({}), 'Nonflat brick height was discarded');
+  const glazed = tile.height.map((v, i) => i % 4 === 3 ? v : 126 + v % 4);
+  assert.deepEqual(tile.run(flatBrickFallback, glazed), tile.run({}, glazed), 'Tile lost a legitimate nearly flat map');
+  assert.notDeepEqual(tile.run({}, glazed), tile.run({}, null), 'Tile fixture does not exercise the flat-map path');
+  console.log('PASS flat 128 brick uses albedo relief without discarding shallow tile or nonflat brick maps');
+
+  const changed = (a, b) => a.reduce((sum, v, i) => sum + Number(v !== b[i]), 0);
+  const auto0 = wood.run(noPaint), auto1 = wood.run({ ...noPaint, strokes: 1, paintingMode: 'auto' });
+  const [on0, on1, on2] = [0, 1, 2].map(strokes => wood.run({ ...noPaint, strokes, paintingMode: 'on' }));
+  const jump = changed(auto0, auto1), first = changed(on0, on1), next = changed(on1, on2);
+  assert.deepEqual(auto1, on1, 'Explicit mode changed the already-active paint path');
+  assert.deepEqual(wood.run({ paintingMode: 'off' }), auto0, 'Forced off did not suppress nonzero paint passes');
+  assert(first > 0 && next > 0 && first <= 2 * next && first < jump / 10, 'Wood filter still jumped at 0% with paintingMode on');
+  console.log(`PASS wood strokes 0% -> 1%: ${first} changed pixels with paintingMode on vs ${jump} in auto (${next} from 1% -> 2%)`);
 }
 
 function checkEffects() {
@@ -444,4 +490,36 @@ function checkEffects() {
   assert.equal(isolated8(sparseBayer), (n / 4) * (n / 4) * 2, 'Sparse Bayer 4x4 dots broken by cluster logic');
   assert.deepEqual(run(field, flat, { profile: 'brick', strokes: 100, brush: 100, dither: 0 }), marks, 'Zero-dither brush bypass broken');
   console.log('PASS L-corner thinning with 8-connectivity, selective tile corner AA, and painterly charcoal clusters');
+
+  // The lit shoulder of a transposed height step is symmetric at 45 degrees, but
+  // the y-directed slope must become brighter with the shared top-left light.
+  const step = t => t >= n / 4 && t < 3 * n / 4 ? 190 : 45;
+  const stepX = scan(x => step(x)), stepY = scan((x, y) => step(y));
+  const shoulderX = 64 * n + 30, shoulderY = 30 * n + 64;
+  assert.equal(run(flat, stepX, { relief: 65 })[shoulderX], run(flat, stepY, { relief: 65 })[shoulderY]);
+  const sharedLight = { relief: 65, unifiedLight: true };
+  const litX = run(flat, stepX, sharedLight), litY = run(flat, stepY, sharedLight);
+  assert(litY[shoulderY] > litX[shoulderX] && litX[shoulderX] > litX[64 * n + 28], 'Relief did not align to the shared light');
+
+  const unifiedBlocks = { volume: 100, unifiedLight: true, heightPolarity: 'normal' };
+  const litUnified = run(flat, blocks, unifiedBlocks);
+  const wrappedUnified = run(flat, scan((x, y) => pieces((x + 29) % n, (y + 22) % n)), unifiedBlocks);
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++)
+    assert.equal(wrappedUnified[y * n + x], litUnified[((y + 22) % n) * n + (x + 29) % n], 'Unified light split a wrapped block');
+  console.log('PASS unified relief direction and periodic block lighting');
+
+  const uneven = scan((x, y) => 64 + x + y * 0.5 + 40 * Math.sin(y * Math.PI / 14));
+  const stitched = { dither: 100, seamless: true };
+  const periodic = run(uneven, null, { ...stitched, seamlessMode: 'periodic' });
+  const legacy = run(uneven, null, stitched);
+  assert(periodic.subarray(0, n).some((v, x) => v !== periodic[(n - 1) * n + x]), 'Periodic mode duplicated the first row');
+  assert(periodic.some((v, i) => i % n === n - 1 && v !== periodic[i - n + 1]), 'Periodic mode duplicated the first column');
+  const copied = periodic.slice();
+  for (let y = 0; y < n; y++) copied[y * n + n - 1] = copied[y * n];
+  copied.set(copied.subarray(0, n), (n - 1) * n);
+  assert.deepEqual(copied, legacy, 'Periodic mode changed more than the final border copy');
+  const rawEdges = run(uneven, null, { dither: 100 });
+  assert.notDeepEqual(periodic, rawEdges, 'Periodic mode skipped the early edge blend');
+  assert.deepEqual(run(uneven, null, { dither: 100, seamlessMode: 'periodic' }), rawEdges, 'Periodic mode enabled seamless implicitly');
+  console.log('PASS periodic seamless keeps edge blending but does not duplicate either border');
 }

@@ -13,7 +13,7 @@ O laboratório oferece comparação deslizante, resultado isolado, mosaico 3x3 e
 
 ## Pintura orgânica
 
-Abra **Tijolo aparente** e alterne **Pintura orgânica** em **Parâmetros**. Desligar a pintura zera os três controles abaixo; ligue novamente para recuperar os valores. Em **Ajustes avançados**, experimente **Dithering** baixo ou em zero (como no **Azulejo floral** e no **Reboco antigo**): as pinceladas continuam visíveis com planos limpos, ao contrário do carvão da 2.2.
+Abra **Tijolo aparente** e alterne **Pintura orgânica** em **Parâmetros**. No modo padrão, desligar a pintura zera os três controles abaixo; ligue novamente para recuperar os valores. Em **Ajustes avançados**, experimente **Dithering** baixo ou em zero (como no **Azulejo floral** e no **Reboco antigo**): as pinceladas continuam visíveis com planos limpos, ao contrário do carvão da 2.2.
 
 Para comparar com o PNG exato da 2.2 sem alterar a receita, clique em **Original** sobre a foto e escolha uma versão anterior do TexelLab. Cada referência usa o recorte histórico do estudo. Para reproduzir qualquer uma das 18 receitas 2.0, 2.1 ou 2.2 bit a bit, use **Ajustes avançados > Carregar receita JSON** com o `recipe.json` correspondente.
 
@@ -33,6 +33,18 @@ node pipeline/cli.mjs --input minha-foto.jpg --preset wood --grain 85 --grain-ax
 Sem mapa de altura, o volume usa os tons da foto. Os gestos variam com semente fixa: editar um parâmetro não sorteia uma textura nova. A pintura ocorre antes da quantização, dentro das rampas do material, sem interpolar RGB no PNG.
 
 **Receitas antigas.** Use `--recipe` com o JSON salvo e as mesmas entradas. Campos ausentes ou zerados não ativam as novas operações. As referências em `scripts/baseline-2.0.json`, `scripts/baseline-2.1.json` (commit `c30ec43`) e `scripts/baseline-2.2.json` (commit `0b5f9f5`) são fixas. A última foi registrada com o motor original e conferida contra os seis PNGs publicados antes das mudanças. O teste compara SHA-256 de entradas decodificadas, RGBA e PNG para as 18 receitas. Os PNGs históricos são mantidos em `src/assets/materials/` e indexados por `src/data/legacy.json`, sem duplicar receitas iguais.
+
+## Opções por receita
+
+Acrescente os campos desejados ao `recipe.json` exportado. Abra-o em **Ajustes avançados > Carregar receita JSON** ou use `--recipe` no CLI. Nenhum preset ativa estas opções por padrão.
+
+| Campo | Comportamento ao ativar | Padrão |
+| --- | --- | --- |
+| `heightPolarity` | `"auto"` detecta a polaridade de mapas não planos; `"normal"` mantém o mapa e `"inverted"` inverte-o. Guia, oclusão, relevo, volume e sombra projetada recebem a mesma altura. | Ausente: heurísticas legadas por passe. |
+| `unifiedLight` | `true` alinha o relevo à luz do volume e das sombras projetadas, com eixo `(0.56, 0.83)` e luz rebatida no sentido oposto. | `false` |
+| `flatBrickFallback` | `true` trata mapas com `P96.5 - P3.5 < 0.04` como ausentes em `brick`. `tile` não muda. | `false` |
+| `seamlessMode` | `"periodic"` mantém a aproximação das bordas com `seamless: true`, mas não duplica a última linha e coluna. | `"legacy"` |
+| `paintingMode` | `"on"` mantém o filtro e o acabamento de pintura com os três controles em zero, sem ativar pinceladas, traço ou volume. `"off"` ignora os três valores; o interruptor em modos explícitos alterna o modo sem zerá-los. | `"auto"`: infere pelos três valores. |
 
 ## Acabamento da 2.2
 
@@ -86,7 +98,7 @@ O mesmo núcleo, `pipeline/engine.mjs`, é usado no Node.js e no navegador. A de
 | `src/assets/materials/` | Cópias WebP em 1K das entradas e os PNGs verificados, gerados pelo script. Viajam dentro da página. |
 | `src/assets/fonts/` | Space Grotesk e IBM Plex Mono em WOFF2, com as licenças OFL. |
 | `public/downloads/` | Relatório de testes e a coleção completa (gerada pelo script). |
-| `scripts/` | Renderização e verificação dos materiais, teste no navegador e as bases 2.0, 2.1 e 2.2. |
+| `scripts/` | Renderização, teste no navegador, as três bases históricas e os hashes de saída do motor 2.6 original. |
 
 `npm run build` gera um único `dist/index.html` autossuficiente: os seis estudos, as fontes e o worker estão embutidos, então a página funciona até aberta direto do disco. Servida junto com a pasta `dist/downloads`, a coleção baixada traz os arquivos de origem intactos; sozinha, ela é montada a partir das cópias embutidas.
 
@@ -105,6 +117,6 @@ node scripts/smoke-test.mjs
 
 O smoke test abre e encerra os servidores locais de prévia e desenvolvimento. Para testar uma prévia já em execução, use `BASE_URL=http://localhost:4173 node scripts/smoke-test.mjs`.
 
-Os testes de imagem conferem as três bases, o CLI, o determinismo, as cores exatas, os limites das rampas, as bordas opostas e cada pixel das nove cópias. Padrões sintéticos isolam a orientação das pinceladas e das cerdas, o filtro em diagonal, a pressão da tinta, o volume por peça com e sem altura e o traço de 1 px. O teste de navegador percorre os seis materiais, os controles, a comparação por mouse e teclado, a exportação, a importação, a persistência de dados antigos e novos, cinco larguras de tela e a página aberta do disco sem servidor. A avaliação artística continua visual.
+Os testes conferem as três bases históricas e os hashes RGBA/PNG dos seis presets renderizados pelo motor original da 2.6 (`scripts/baseline-2.6.json`), além do CLI, do determinismo, das rampas, das bordas e de cada pixel das nove cópias. As regressões das opções verificam a polaridade de pedra, a orientação da luz, tijolo com altura sintética 128, o azulejo raso, a emenda sem duplicação e a mudança de 0% para 1% de pinceladas em madeira. O smoke test percorre a UI, o comparador, a importação/exportação de receitas com e sem as opções, a persistência, cinco larguras de tela e a página aberta do disco sem servidor. A avaliação artística continua visual.
 
 Materiais: cinco scans CC0 do Poly Haven e um material cerâmico procedural CC0 da TextureCan. As licenças das fontes estão em `src/assets/fonts/licenses/`.

@@ -1,0 +1,1064 @@
+diff --git a/README.md b/README.md
+index c7aabe1..1e878d5 100644
+--- a/README.md
++++ b/README.md
+@@ -13,7 +13,7 @@ O laboratório oferece comparação deslizante, resultado isolado, mosaico 3x3 e
+ 
+ ## Pintura orgânica
+ 
+-Abra **Tijolo aparente** e alterne **Pintura orgânica** em **Parâmetros**. Desligar a pintura zera os três controles abaixo; ligue novamente para recuperar os valores. Em **Ajustes avançados**, experimente **Dithering** baixo ou em zero (como no **Azulejo floral** e no **Reboco antigo**): as pinceladas continuam visíveis com planos limpos, ao contrário do carvão da 2.2.
++Abra **Tijolo aparente** e alterne **Pintura orgânica** em **Parâmetros**. No modo padrão, desligar a pintura zera os três controles abaixo; ligue novamente para recuperar os valores. Em **Ajustes avançados**, experimente **Dithering** baixo ou em zero (como no **Azulejo floral** e no **Reboco antigo**): as pinceladas continuam visíveis com planos limpos, ao contrário do carvão da 2.2.
+ 
+ Para comparar com o PNG exato da 2.2 sem alterar a receita, clique em **Original** sobre a foto e escolha uma versão anterior do TexelLab. Cada referência usa o recorte histórico do estudo. Para reproduzir qualquer uma das 18 receitas 2.0, 2.1 ou 2.2 bit a bit, use **Ajustes avançados > Carregar receita JSON** com o `recipe.json` correspondente.
+ 
+@@ -34,6 +34,18 @@ Sem mapa de altura, o volume usa os tons da foto. Os gestos variam com semente f
+ 
+ **Receitas antigas.** Use `--recipe` com o JSON salvo e as mesmas entradas. Campos ausentes ou zerados não ativam as novas operações. As referências em `scripts/baseline-2.0.json`, `scripts/baseline-2.1.json` (commit `c30ec43`) e `scripts/baseline-2.2.json` (commit `0b5f9f5`) são fixas. A última foi registrada com o motor original e conferida contra os seis PNGs publicados antes das mudanças. O teste compara SHA-256 de entradas decodificadas, RGBA e PNG para as 18 receitas. Os PNGs históricos são mantidos em `src/assets/materials/` e indexados por `src/data/legacy.json`, sem duplicar receitas iguais.
+ 
++## Opções por receita
++
++Acrescente os campos desejados ao `recipe.json` exportado. Abra-o em **Ajustes avançados > Carregar receita JSON** ou use `--recipe` no CLI. Nenhum preset ativa estas opções por padrão.
++
++| Campo | Comportamento ao ativar | Padrão |
++| --- | --- | --- |
++| `heightPolarity` | `"auto"` detecta a polaridade de mapas não planos; `"normal"` mantém o mapa e `"inverted"` inverte-o. Guia, oclusão, relevo, volume e sombra projetada recebem a mesma altura. | Ausente: heurísticas legadas por passe. |
++| `unifiedLight` | `true` alinha o relevo à luz do volume e das sombras projetadas, com eixo `(0.56, 0.83)` e luz rebatida no sentido oposto. | `false` |
++| `flatBrickFallback` | `true` trata mapas com `P96.5 - P3.5 < 0.04` como ausentes em `brick`. `tile` não muda. | `false` |
++| `seamlessMode` | `"periodic"` mantém a aproximação das bordas com `seamless: true`, mas não duplica a última linha e coluna. | `"legacy"` |
++| `paintingMode` | `"on"` mantém o filtro e o acabamento de pintura com os três controles em zero, sem ativar pinceladas, traço ou volume. `"off"` ignora os três valores; o interruptor em modos explícitos alterna o modo sem zerá-los. | `"auto"`: infere pelos três valores. |
++
+ ## Acabamento da 2.2
+ 
+ Para ver a diferença, abra **Tijolo aparente**, mantenha **Dithering** em 68% e mova **Brush Carvão** de 0 a 100%. A trama regular vira uma marca seca que segue a borda. Em **Pedra com musgo**, compare a oclusão em 0 e 72% para ver a sombra nos vãos.
+@@ -86,7 +98,7 @@ O mesmo núcleo, `pipeline/engine.mjs`, é usado no Node.js e no navegador. A de
+ | `src/assets/materials/` | Cópias WebP em 1K das entradas e os PNGs verificados, gerados pelo script. Viajam dentro da página. |
+ | `src/assets/fonts/` | Space Grotesk e IBM Plex Mono em WOFF2, com as licenças OFL. |
+ | `public/downloads/` | Relatório de testes e a coleção completa (gerada pelo script). |
+-| `scripts/` | Renderização e verificação dos materiais, teste no navegador e as bases 2.0, 2.1 e 2.2. |
++| `scripts/` | Renderização, teste no navegador, as três bases históricas e os hashes de saída do motor 2.6 original. |
+ 
+ `npm run build` gera um único `dist/index.html` autossuficiente: os seis estudos, as fontes e o worker estão embutidos, então a página funciona até aberta direto do disco. Servida junto com a pasta `dist/downloads`, a coleção baixada traz os arquivos de origem intactos; sozinha, ela é montada a partir das cópias embutidas.
+ 
+@@ -105,6 +117,6 @@ node scripts/smoke-test.mjs
+ 
+ O smoke test abre e encerra os servidores locais de prévia e desenvolvimento. Para testar uma prévia já em execução, use `BASE_URL=http://localhost:4173 node scripts/smoke-test.mjs`.
+ 
+-Os testes de imagem conferem as três bases, o CLI, o determinismo, as cores exatas, os limites das rampas, as bordas opostas e cada pixel das nove cópias. Padrões sintéticos isolam a orientação das pinceladas e das cerdas, o filtro em diagonal, a pressão da tinta, o volume por peça com e sem altura e o traço de 1 px. O teste de navegador percorre os seis materiais, os controles, a comparação por mouse e teclado, a exportação, a importação, a persistência de dados antigos e novos, cinco larguras de tela e a página aberta do disco sem servidor. A avaliação artística continua visual.
++Os testes conferem as três bases históricas e os hashes RGBA/PNG dos seis presets renderizados pelo motor original da 2.6 (`scripts/baseline-2.6.json`), além do CLI, do determinismo, das rampas, das bordas e de cada pixel das nove cópias. As regressões das opções verificam a polaridade de pedra, a orientação da luz, tijolo com altura sintética 128, o azulejo raso, a emenda sem duplicação e a mudança de 0% para 1% de pinceladas em madeira. O smoke test percorre a UI, o comparador, a importação/exportação de receitas com e sem as opções, a persistência, cinco larguras de tela e a página aberta do disco sem servidor. A avaliação artística continua visual.
+ 
+ Materiais: cinco scans CC0 do Poly Haven e um material cerâmico procedural CC0 da TextureCan. As licenças das fontes estão em `src/assets/fonts/licenses/`.
+diff --git a/pipeline/README.md b/pipeline/README.md
+index 7a99c6f..2d19bf8 100644
+--- a/pipeline/README.md
++++ b/pipeline/README.md
+@@ -38,9 +38,21 @@ O mapa de altura é opcional e deve estar alinhado ao albedo. Sem ele, o relevo
+ | `brush` | `--brush` | 0..100 | Mistura do limiar Bayer (0) com a máscara de cerdas secas (100). |
+ | `palette` | `--colors` ou `--palette` | 8..16 | Redimensiona a rampa ou recebe as cores `#rrggbb` em ordem, separadas por vírgula e entre aspas. |
+ | `splitAt` | automático | 0 ou índice | Início da segunda sub-rampa, contando do zero. Ao editar pedra ou metal, o Inspector e o CLI gravam o índice para aproveitar também a última cor de uma paleta ímpar. Ausente ou zero mantém as duas metades truncadas da 2.1. |
+-| `seamless` | `--seamless` / `--no-seamless` | sim/não | Aproxima e iguala as bordas opostas em uma faixa de 6%. Desligado nos seis estudos porque as entradas 1K CC0 (e o recorte 4× centralizado do azulejo) já repetem perfeitamente sem borrar as bordas. |
++| `seamless` | `--seamless` / `--no-seamless` | sim/não | Aproxima as bordas opostas em uma faixa de 6% e, no modo legado, iguala os pixels extremos. Desligado nos seis estudos porque as entradas 1K CC0 (e o recorte 4× centralizado do azulejo) já repetem perfeitamente sem borrar as bordas. |
+ 
+-Para reproduzir uma receita, use `--recipe` e os arquivos de origem correspondentes. Os parâmetros explícitos da linha de comando têm prioridade. `strokes`, `ink` e `volume` ausentes ou em zero não executam os passes da 2.6 e mantêm compatibilidade bit a bit com as 18 receitas de referência 2.0, 2.1 e 2.2. Para a 2.0, 2.1 e 2.2, use o JSON da época: campos ausentes não herdam valores do preset atual. `grainAxis: "local"` só atua se `grain` for positivo.
++Para reproduzir uma receita, use `--recipe` e os arquivos de origem correspondentes. Os parâmetros explícitos da linha de comando têm prioridade. Em `paintingMode: "auto"` (o padrão), `strokes`, `ink` e `volume` todos ausentes ou em zero não executam os passes de pintura. Para a 2.0, 2.1 e 2.2, use o JSON da época: campos ausentes não herdam valores do preset atual. `grainAxis: "local"` só atua se `grain` for positivo.
++
++### Opções no JSON
++
++Acrescente estes campos a uma receita existente e abra o arquivo na interface ou com `--recipe`. Se omitidos, os resultados da 2.6 não mudam.
++
++| Campo | Padrão | Efeito |
++| --- | --- | --- |
++| `heightPolarity` | Ausente (legado) | Em `"auto"`, detecta uma teia elevada ou, na pedra, anticorrelação com a luminância em mapas não planos. `"normal"` não inverte; `"inverted"` aplica `h = 1 - h`. Ao definir o campo, o guia de pintura, o relevo, a oclusão, a segmentação dos blocos e a sombra usam a mesma orientação, sem nova inversão. Sem mapa, a estimativa tonal não muda. |
++| `unifiedLight` | `false` | Em `true`, usa o eixo `(0.56, 0.83)` no relevo e no volume por bloco. O *ray-march* caminha em direção à luz `(-0.56, -0.83)` e a rebatida ilumina a borda oposta. |
++| `flatBrickFallback` | `false` | Em `true`, só `brick` descarta o mapa se `P96.5 - P3.5 < 0.04` na amostra de altura reduzida. Todos os passes usam a rota sem mapa, inclusive a zona morta. Um mapa raso em `tile` continua válido. |
++| `seamlessMode` | `"legacy"` | Com `seamless: true`, `"periodic"` mantém a aproximação de bordas, mas dispensa a cópia final da linha e coluna iniciais. |
++| `paintingMode` | `"auto"` | `"on"` mantém a preparação e a limpeza de pintura mesmo quando `strokes`, `ink` e `volume` são zero. Só os passes com valor positivo atuam. `"off"` ignora os três valores. `"auto"` infere o modo como na 2.6. |
+ 
+ ## Etapas
+ 
+@@ -60,6 +72,8 @@ Para reproduzir uma receita, use `--recipe` e os arquivos de origem corresponden
+ 
+ Os filtros, o campo de tangentes, o mapa de detalhe e todas as grades de ruído dão a volta nas bordas do tile. Como as seis entradas 1K CC0 já são periódicas — incluindo o Azulejo floral no recorte 4× alinhado ao rejunte (`cropX: 0.5, cropY: 0.5`, fechando 2 × 2 flores inteiras) — os presets atuais usam `seamless: false` para não borrar 6% das bordas. Para fotos comuns ou recortes que não se repetem sozinhos, ative `--seamless` (ou **Costurar bordas** na interface) para aproximar as bordas em 6% e igualar os pixels extremos após a quantização. Confira sempre o mosaico 3×3.
+ 
++Para evitar a faixa duplicada de 1 px sem desligar a aproximação inicial, use `"seamlessMode": "periodic"`. Nesse modo, os pixels extremos são vizinhos no mosaico e não precisam ser idênticos.
++
+ ## Retoque e Godot
+ 
+ Importe a GPL no Aseprite ou no Krita. Pinte em uma camada nova: quebre repetições, conecte pequenas formas e escolha as quinas importantes, em vez de contornar tudo. As referências são uma direção artística, não uma meta de cópia automática. Retoques manuais não foram usados para mascarar os resultados da coleção.
+@@ -74,6 +88,6 @@ Em **Ajustes avançados > Carregar receita JSON**, abra o arquivo de uma ediçã
+ 
+ ## Verificação
+ 
+-Os seis resultados incluídos na coleção foram reabertos para conferir dimensões e cores exatas. Uma segunda execução confere determinismo. `painting` no relatório indica quantos índices mudam ao desligar cada operação isoladamente. As 18 receitas de referência 2.0, 2.1 e 2.2 são reprocessadas com controles ausentes e zerados. Os testes comparam hashes SHA-256 das entradas, dos pixels RGBA e dos PNGs. Use as versões de Node e Sharp do projeto ao verificar os arquivos. A qualidade estética ainda exige avaliação visual.
++Os seis resultados incluídos na coleção foram reabertos para conferir dimensões e cores exatas. Uma segunda execução confere determinismo. `painting` no relatório indica quantos índices mudam ao desligar cada operação isoladamente. As 18 receitas de referência 2.0, 2.1 e 2.2 são reprocessadas com controles ausentes e zerados. Os testes comparam hashes SHA-256 das entradas, dos pixels RGBA e dos PNGs. A referência adicional `scripts/baseline-2.6.json` foi renderizada pelo motor da main original (`a100b8e`) e fixa os hashes RGBA/PNG dos seis presets sem as opções. Use as versões de Node e Sharp do projeto ao verificar os arquivos. A qualidade estética ainda exige avaliação visual.
+ 
+ Fontes CC0: Poly Haven (cinco materiais) e TextureCan (azulejo Tiles 0097). Autores, URLs de origem e checksums ficam no `source.json` de cada material. Não há geração por IA nem chamadas a serviços de terceiros ao editar as texturas.
+diff --git a/pipeline/engine.d.mts b/pipeline/engine.d.mts
+index 82add20..96367cb 100644
+--- a/pipeline/engine.d.mts
++++ b/pipeline/engine.d.mts
+@@ -1,4 +1,7 @@
+ export type GrainAxis = 'auto' | 'x' | 'y' | 'local'
++export type HeightPolarity = 'auto' | 'normal' | 'inverted'
++export type SeamlessMode = 'legacy' | 'periodic'
++export type PaintingMode = 'auto' | 'on' | 'off'
+ 
+ export interface EngineRecipe {
+   size: number
+@@ -23,6 +26,11 @@ export interface EngineRecipe {
+   cropX?: number
+   cropY?: number
+   seamless?: boolean
++  heightPolarity?: HeightPolarity
++  unifiedLight?: boolean
++  flatBrickFallback?: boolean
++  seamlessMode?: SeamlessMode
++  paintingMode?: PaintingMode
+ }
+ 
+ export interface CropOptions { zoom?: number; cropX?: number; cropY?: number }
+@@ -33,6 +41,8 @@ interface NormalizedFields {
+   strokes: number; ink: number; volume: number
+   simplify: number; relief: number; dither: number; delight: number; calm: number; grain: number; grout: number
+   brush: number; ao: number; splitAt: number; grainAxis: GrainAxis; zoom: 1 | 2 | 4; cropX: number; cropY: number; seamless: boolean
++  heightPolarity: HeightPolarity | undefined; unifiedLight: boolean; flatBrickFallback: boolean
++  seamlessMode: SeamlessMode; paintingMode: PaintingMode
+ }
+ 
+ export function normalizeRecipe<T extends object>(recipe: T): Omit<T, keyof NormalizedFields> & NormalizedFields
+diff --git a/pipeline/engine.mjs b/pipeline/engine.mjs
+index 2f01da2..6dba1fe 100644
+--- a/pipeline/engine.mjs
++++ b/pipeline/engine.mjs
+@@ -1,4 +1,4 @@
+-// Shared by the CLI and the browser worker. Missing paint controls always mean bypass.
++// Shared by the CLI and the browser worker.
+ export const ENGINE_VERSION = '2.6';
+ 
+ const clamp = (x, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, x));
+@@ -11,8 +11,9 @@ const bayer = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+ const percent = v => { const x = Number(v); return Number.isFinite(x) ? clamp(x, 0, 100) : 0; };
+ const fraction = v => { const x = v == null ? NaN : Number(v); return Number.isFinite(x) ? clamp(x) : 0.5; };
+ const splitRamp = profile => profile === 'metal' || profile === 'stone';
++const LIGHT_X = 0.56, LIGHT_Y = 0.83; // Magnitudes for a light at the top left.
+ 
+-// Fills every optional field. `delight: true` from 2.0 recipes equals 55.
++// Fills defaults. `delight: true` from 2.0 recipes equals 55.
+ export function normalizeRecipe(recipe) {
+   const cut = recipe.splitAt, rest = recipe.palette?.length - cut;
+   return {
+@@ -27,6 +28,11 @@ export function normalizeRecipe(recipe) {
+     zoom: [2, 4].includes(Number(recipe.zoom)) ? Number(recipe.zoom) : 1,
+     cropX: fraction(recipe.cropX), cropY: fraction(recipe.cropY),
+     seamless: Boolean(recipe.seamless),
++    heightPolarity: ['auto', 'normal', 'inverted'].includes(recipe.heightPolarity) ? recipe.heightPolarity : undefined,
++    unifiedLight: recipe.unifiedLight === true,
++    flatBrickFallback: recipe.flatBrickFallback === true,
++    seamlessMode: recipe.seamlessMode === 'periodic' ? 'periodic' : 'legacy',
++    paintingMode: ['on', 'off'].includes(recipe.paintingMode) ? recipe.paintingMode : 'auto',
+   };
+ }
+ 
+@@ -529,9 +535,28 @@ function hasWeb(fg, n) {
+   return false;
+ }
+ 
++// Some scans encode recesses as white. Look for a raised mortar web or, on stone,
++// an anti-correlation with luminance.
++function isInvertedElevation(height, n, lightAt) {
++  const total = height.length;
++  const local = blur(height, n, Math.max(3, Math.round(n / 24)));
++  const fgPos = new Uint8Array(total), fgNeg = new Uint8Array(total);
++  let sumL = 0, sumH = 0, product = 0;
++  for (let i = 0; i < total; i++) {
++    if (height[i] >= local[i] - 0.075) fgPos[i] = 1;
++    if (height[i] <= local[i] + 0.075) fgNeg[i] = 1;
++    if (lightAt) {
++      const l = lightAt(i);
++      sumL += l; sumH += height[i]; product += l * height[i];
++    }
++  }
++  return (hasWeb(fgPos, n) && !hasWeb(fgNeg, n)) ||
++    (lightAt !== null && product < sumL * sumH / total);
++}
++
+ // Paint on the continuous tone of each sub-ramp. Keep a separate, unpainted guide:
+ // neither dither nor a brush mark should be detected as a new block or contour.
+-function paintGuide(L, height, mapped, profile, lo, span, hlo, hspan, n) {
++function paintGuide(L, height, mapped, profile, lo, span, hlo, hspan, n, resolvedHeight) {
+   // Sparse joints may be outside both percentiles. A constant channel has no structure.
+   function normalize(p, low, width) {
+     if (width < 0.001) {
+@@ -547,44 +572,12 @@ function paintGuide(L, height, mapped, profile, lo, span, hlo, hspan, n) {
+   if (!depth) return light || new Float32Array(L.length);
+   if (!light || profile === 'brick' || profile === 'wood' || profile === 'tile') return depth;
+ 
+-  // Some scans encode the recesses of stone as white rather than black (forming a raised mortar web).
+-  const local = blur(depth, n, Math.max(3, Math.round(n / 24)));
+-  const fgPos = new Uint8Array(depth.length), fgNeg = new Uint8Array(depth.length);
+-  let sumL = 0, sumH = 0, product = 0;
+-  for (let i = 0; i < L.length; i++) {
+-    sumL += light[i]; sumH += depth[i]; product += light[i] * depth[i];
+-    if (depth[i] >= local[i] - 0.075) fgPos[i] = 1;
+-    if (depth[i] <= local[i] + 0.075) fgNeg[i] = 1;
+-  }
+-  const inverted = (hasWeb(fgPos, n) && !hasWeb(fgNeg, n)) || (profile === 'stone' && product < sumL * sumH / L.length);
++  const inverted = !resolvedHeight && isInvertedElevation(depth, n, profile === 'stone' ? i => light[i] : null);
+   const weight = profile === 'stone' ? 0.65 : 0.32;
+   for (let i = 0; i < L.length; i++) depth[i] = (1 - weight) * light[i] + weight * (inverted ? 1 - depth[i] : depth[i]);
+   return depth;
+ }
+ 
+-// Pure un-inverted elevation for directional cast shadows (never mixed with albedo luminance).
+-function uninvertElevation(height, L, lo, span, profile, n) {
+-  const total = height.length;
+-  const local = blur(height, n, Math.max(3, Math.round(n / 24)));
+-  const fgPos = new Uint8Array(total), fgNeg = new Uint8Array(total);
+-  let sumL = 0, sumH = 0, product = 0;
+-  const hasLight = span >= 0.001;
+-  for (let i = 0; i < total; i++) {
+-    if (height[i] >= local[i] - 0.075) fgPos[i] = 1;
+-    if (height[i] <= local[i] + 0.075) fgNeg[i] = 1;
+-    if (hasLight && profile === 'stone') {
+-      const l = clamp((L[i] - lo) / span);
+-      sumL += l; sumH += height[i]; product += l * height[i];
+-    }
+-  }
+-  const inverted = (hasWeb(fgPos, n) && !hasWeb(fgNeg, n)) ||
+-    (hasLight && profile === 'stone' && product < sumL * sumH / total);
+-  if (!inverted) return height;
+-  const out = new Float32Array(total);
+-  for (let i = 0; i < total; i++) out[i] = 1 - height[i];
+-  return out;
+-}
+-
+ // Light periodic morphological cleanup on split sub-ramps (stone/metal) to drop 1-2 px fractal
+ // micro-islands and wispy peninsulas before block shading, brushstrokes, and ink.
+ function cleanSubRampMask(groups, band, n, levels, tops, joints, profile) {
+@@ -709,7 +702,7 @@ function brightMortar(guide, n) {
+ // Flood the faces between recesses, across tile boundaries. Unwrapped coordinates
+ // give each piece its own center, even when half of it is on the opposite edge.
+ function shadeBlocks(surface, strength, profile, hasElevation, hspan) {
+-  const { n, guide, band, groups, tops, joints } = surface;
++  const { n, guide, band, groups, tops, joints, resolvedHeight, unifiedLight } = surface;
+   const total = n * n, mask = n - 1;
+   const flatHeight = hasElevation && hspan < 0.04;
+   const dx = [-1, 1, 0, 0], dy = [0, 0, -1, 1];
+@@ -736,7 +729,7 @@ function shadeBlocks(surface, strength, profile, hasElevation, hspan) {
+       if (guide[i] >= local[i] - 0.075) fgPos[i] = 1;
+       if (guide[i] <= local[i] + 0.075) fgNeg[i] = 1;
+     }
+-    const invertedWeb = !mortar && hasWeb(fgPos, n) && !hasWeb(fgNeg, n);
++    const invertedWeb = !resolvedHeight && !mortar && hasWeb(fgPos, n) && !hasWeb(fgNeg, n);
+     if (invertedWeb) for (let i = 0; i < total; i++) guide[i] = 1 - guide[i];
+     const fg = invertedWeb ? fgNeg : fgPos;
+     for (let i = 0; i < total; i++) {
+@@ -752,6 +745,8 @@ function shadeBlocks(surface, strength, profile, hasElevation, hspan) {
+ 
+   const tints = [0], blockSizes = [0];
+   const accent = new Float32Array(total).fill(1);
++  const slopeX = unifiedLight ? LIGHT_X : 0.58, slopeY = unifiedLight ? LIGHT_Y : 0.82;
++  const bounceX = unifiedLight ? LIGHT_X : 0.28, bounceY = unifiedLight ? LIGHT_Y : 0.96;
+   let nextId = 0;
+   const stepLimit = flatHeight ? 0.11 : 0.19;
+   for (let start = 0; start < total; start++) {
+@@ -833,11 +828,11 @@ function shadeBlocks(surface, strength, profile, hasElevation, hspan) {
+       const nx = depth(at(x + reach, y)) - depth(at(x - reach, y));
+       const ny = depth(at(x, y + reach)) - depth(at(x, y - reach));
+       const norm = Math.max(reach, Math.hypot(nx, ny));
+-      const bevel = (0.56 * nx + 0.83 * ny) / norm;
+-      const slope = 0.58 * (cx - xPos[i]) * sx + 0.82 * (cy - yPos[i]) * sy;
++      const bevel = (LIGHT_X * nx + LIGHT_Y * ny) / norm;
++      const slope = slopeX * (cx - xPos[i]) * sx + slopeY * (cy - yPos[i]) * sy;
+       const edge = 1 - smoothstep(0.04, 0.72, (distance[i] - 0.5) / radius);
+       const rimBounce = 1 - smoothstep(0.0, 0.36, (distance[i] - 0.5) / radius);
+-      const bounce = 0.055 * rimBounce * clamp((-0.28 * nx - 0.96 * ny) / norm);
++      const bounce = 0.055 * rimBounce * clamp((-bounceX * nx - bounceY * ny) / norm);
+       const light = 0.135 * slopeGain * slope + 0.19 * bevelGain * edge * bevel +
+         0.035 * blockAccent - 0.064 * bevelGain * edge + bounce * bevelGain + tints[id];
+       band[i] = clamp(band[i] + strength * (light * top + 0.27 * (mean - band[i])), 0, top);
+@@ -1029,7 +1024,7 @@ function overpaintBoundaries({ n, guide, band, groups, tops, joints, blocks, blo
+       const reach = (1.45 + 1.25 * rH) * scale * (0.7 + 0.3 * strength);
+       const skew = (rAsym - 0.5) * 0.75 * scale;
+       const baseTone = origBand[bestI];
+-      const padLit = clamp((-0.56 * vx - 0.83 * vy) * 0.5 + 0.5);
++      const padLit = clamp((-LIGHT_X * vx - LIGHT_Y * vy) * 0.5 + 0.5);
+       const ext = Math.ceil(Math.max(halfW + Math.abs(skew), reach) + 1);
+       const boxW = ext * 2 + 1;
+       const cand = new Uint8Array(boxW * boxW);
+@@ -1121,7 +1116,7 @@ function castShadows({ n, band, groups, tops, joints }, pureHeight, strength) {
+   const mask = n - 1, scale = Math.max(0.5, n / 256);
+   const maxSteps = Math.max(2, Math.round(5 * n / 256));
+   const hField = blur(pureHeight, n, 1);
+-  const lx = -0.56, ly = -0.83, slopeTan = 0.04;
++  const lx = -LIGHT_X, ly = -LIGHT_Y, slopeTan = 0.04;
+   const depth = Math.min(1, Math.pow(strength, 0.72)) * 0.33;
+   const sample = (fx, fy) => {
+     const x0 = Math.floor(fx), y0 = Math.floor(fy), tx = fx - x0, ty = fy - y0;
+@@ -1488,6 +1483,7 @@ function clusterCharcoalDither(clean, preDither, inDither, band, groups, tops, j
+ export function stylize(rgba, heightRgba, input) {
+   const recipe = normalizeRecipe(input);
+   const { size: n, profile, palette, simplify, relief, dither, delight, calm, grain, grout, brush, ao, seamless } = recipe;
++  const { heightPolarity, unifiedLight, flatBrickFallback, seamlessMode, paintingMode } = recipe;
+   if (![64, 128, 256, 512].includes(n) || rgba.length !== n * n * 16) throw Error('Invalid input dimensions');
+   if (heightRgba && heightRgba.length !== rgba.length) throw Error('Invalid height dimensions');
+   if (!isPalette(palette)) throw Error('Invalid palette');
+@@ -1503,11 +1499,17 @@ export function stylize(rgba, heightRgba, input) {
+     planes[2][i] = 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s;
+   }
+   if (seamless) planes.forEach(p => closeEdges(p, w));
+-  let elevation = null;
++  let elevation = null, mappedHeight = null, mappedRange = null;
+   if (heightRgba) {
+     elevation = new Float32Array(count);
+     for (let i = 0; i < count; i++) elevation[i] = heightRgba[i * 4] / 255;
+     if (seamless) closeEdges(elevation, w);
++    // Drop a flat brick map before it can affect even the upstream dead zone.
++    if (flatBrickFallback && profile === 'brick') {
++      mappedHeight = down2(elevation, n);
++      mappedRange = range(mappedHeight, 0.035, 0.965);
++      if (mappedRange[1] < 0.04) elevation = mappedHeight = mappedRange = null;
++    }
+   }
+ 
+   // Delight: a soft high-pass with a large radius. Up to 55 only the strength grows;
+@@ -1531,8 +1533,8 @@ export function stylize(rgba, heightRgba, input) {
+   const radius = Math.max(1, Math.round((1 + simplify * 0.075) * n / 256 * (profile === 'tile' ? 0.42 : 1)));
+   const fidelity = profile === 'tile' ? 0.85 : 0.12;
+   const local = grain > 0 && recipe.grainAxis === 'local', charcoal = brush > 0 && dither > 0;
+-  const painting = recipe.strokes > 0 || recipe.ink > 0 || recipe.volume > 0;
+-  const flow = local || charcoal || recipe.strokes > 0 ? tangents(planes, n) : null;
++  const painting = paintingMode === 'on' || (paintingMode === 'auto' && (recipe.strokes > 0 || recipe.ink > 0 || recipe.volume > 0));
++  const flow = local || charcoal || (painting && recipe.strokes > 0) ? tangents(planes, n) : null;
+   let axis = null;
+   if (local) {
+     planes = localKuwahara(planes, n, radius, grain / 100, fidelity, flow);
+@@ -1552,13 +1554,23 @@ export function stylize(rgba, heightRgba, input) {
+   // With a dead zone the tone range comes from the surface before flattening,
+   // so the dominant color keeps its natural place on the ramp.
+   const [lo, span] = range(toneGuide || L);
+-  const height = elevation ? down2(elevation, n) : L.slice();
+-  const [hlo, hspan] = range(height, 0.035, 0.965);
+-  const guide = painting ? paintGuide(L, height, Boolean(elevation), profile, lo, span, hlo, hspan, n) : null;
++  const mapped = elevation !== null;
++  const height = mappedHeight ?? (mapped ? down2(elevation, n) : L.slice());
++  let [hlo, hspan] = mappedRange ?? range(height, 0.035, 0.965);
++  const lightAt = profile === 'stone' && span >= 0.001 ? i => clamp((L[i] - lo) / span) : null;
++  const resolvedHeight = mapped && heightPolarity !== undefined;
++  // Resolve the raw height once, before AO or derivatives. Only legacy recipes
++  // retain the per-pass polarity heuristics in the guide, segmentation and shadows.
++  if (resolvedHeight && (heightPolarity === 'inverted' || (heightPolarity === 'auto' && hspan >= 0.04 &&
++      isInvertedElevation(height.map(h => clamp((h - hlo) / hspan)), n, lightAt)))) {
++    for (let i = 0; i < total; i++) height[i] = 1 - height[i];
++    [hlo, hspan] = range(height, 0.035, 0.965);
++  }
++  const guide = painting ? paintGuide(L, height, mapped, profile, lo, span, hlo, hspan, n, resolvedHeight) : null;
+   const shadow = ao > 0 ? ambientOcclusion(height, n, hspan) : null;
+   for (let i = 0; i < total; i++) height[i] = clamp((height[i] - hlo) / hspan);
+-  const pureHeight = painting && Boolean(elevation) && hspan >= 0.04 && recipe.volume > 0
+-    ? uninvertElevation(height, L, lo, span, profile, n) : null;
++  const pureHeight = painting && mapped && hspan >= 0.04 && recipe.volume > 0
++    ? (!resolvedHeight && isInvertedElevation(height, n, lightAt) ? height.map(h => 1 - h) : height) : null;
+   const form = blur(height, n, 1), macro = blur(form, n, Math.max(2, Math.round(n / 64)));
+   const band = new Float32Array(total), groups = new Uint8Array(total);
+   const indices = new Uint8Array(total);
+@@ -1575,7 +1587,7 @@ export function stylize(rgba, heightRgba, input) {
+     const dy = form[((y + 1) % n) * n + x] - form[((y + n - 1) % n) * n + x];
+     const edge = Math.abs(dx) + Math.abs(dy);
+     let t = 0.08 + value * 0.82;
+-    if (profile === 'brick' && heightRgba) {
++    if (profile === 'brick' && mapped) {
+       const face = clamp((h - 0.13) / 0.26);
+       t = 0.055 + face * (0.24 + 0.39 * value + 0.18 * h);
+     } else if (profile === 'stone') {
+@@ -1586,9 +1598,9 @@ export function stylize(rgba, heightRgba, input) {
+       t = groups[i] ? clamp(value * 2.7 + 0.15) : clamp((value - 0.36) * 1.55);
+     } else if (profile === 'tile') t = clamp((L[i] - A[i] * 1.65 - lo) / span);
+     else if (profile === 'wood') t = value * 0.7 + h * 0.20 + 0.035;
+-    const bevel = edge > 0.075 ? clamp((dx + dy) * 1.05, -0.28, 0.25) : 0;
++    const bevel = edge > 0.075 ? clamp((unifiedLight ? LIGHT_X * dx + LIGHT_Y * dy : dx + dy) * 1.05, -0.28, 0.25) : 0;
+     const crease = Math.min(0, h - macro[i] + 0.065);
+-    const shade = (bevel + crease * 0.7) * (relief / 65) * (heightRgba ? 1 : 0.38);
++    const shade = (bevel + crease * 0.7) * (relief / 65) * (mapped ? 1 : 0.38);
+     // Inside a calm area the relief would only redraw the grain that was just flattened.
+     t += calmMap ? shade * (1 - 0.9 * calmMap[i]) : shade;
+     band[i] = clamp(t) * tops[groups[i]];
+@@ -1599,7 +1611,7 @@ export function stylize(rgba, heightRgba, input) {
+     if (calmMap) centerModes(band, groups, split ? [0, levels] : [0], tops);
+     if (grout > 0) joints = reinforceJoints(band, groups, n, tops, grout / 100);
+     // Do not feed the soft shadow into line detection or dither a solid ink pixel.
+-    const strength = ao / 100 * (elevation ? 0.34 : 0.2);
++    const strength = ao / 100 * (mapped ? 0.34 : 0.2);
+     for (let i = 0; i < total; i++) {
+       if (shadow && joints?.[i] !== 2) {
+         const depth = shadow[i] * strength * (calmMap ? 1 - 0.65 * calmMap[i] : 1);
+@@ -1611,8 +1623,8 @@ export function stylize(rgba, heightRgba, input) {
+   if (painting) {
+     if (recipe.ink > 0 && !joints) joints = new Uint8Array(total);
+     if (split) cleanSubRampMask(groups, band, n, levels, tops, joints, profile);
+-    const surface = { n, guide, band, groups, tops, joints, blocks: null, blockSizes: null, accent: null };
+-    if (recipe.volume > 0) shadeBlocks(surface, recipe.volume / 100, profile, Boolean(elevation), hspan);
++    const surface = { n, guide, band, groups, tops, joints, resolvedHeight, unifiedLight, blocks: null, blockSizes: null, accent: null };
++    if (recipe.volume > 0) shadeBlocks(surface, recipe.volume / 100, profile, mapped, hspan);
+     const base = recipe.strokes > 0 || (recipe.ink > 0 && Boolean(pureHeight)) ? band.slice() : band;
+     if (recipe.strokes > 0) {
+       paintStrokes(surface, base, planes, flow, recipe.strokes / 100, axis, grain, profile);
+@@ -1733,7 +1745,7 @@ export function stylize(rgba, heightRgba, input) {
+     }
+     if (painting && bristles) clusterCharcoalDither(clean, preDither, inDither, band, groups, tops, joints, flow, n, brush / 100);
+   }
+-  if (seamless) {
++  if (seamless && seamlessMode === 'legacy') {
+     for (let y = 0; y < n; y++) clean[y * n + n - 1] = clean[y * n];
+     clean.set(clean.slice(0, n), (n - 1) * n);
+   }
+diff --git a/public/pipeline/README.md b/public/pipeline/README.md
+index 7a99c6f..2d19bf8 100644
+--- a/public/pipeline/README.md
++++ b/public/pipeline/README.md
+@@ -38,9 +38,21 @@ O mapa de altura é opcional e deve estar alinhado ao albedo. Sem ele, o relevo
+ | `brush` | `--brush` | 0..100 | Mistura do limiar Bayer (0) com a máscara de cerdas secas (100). |
+ | `palette` | `--colors` ou `--palette` | 8..16 | Redimensiona a rampa ou recebe as cores `#rrggbb` em ordem, separadas por vírgula e entre aspas. |
+ | `splitAt` | automático | 0 ou índice | Início da segunda sub-rampa, contando do zero. Ao editar pedra ou metal, o Inspector e o CLI gravam o índice para aproveitar também a última cor de uma paleta ímpar. Ausente ou zero mantém as duas metades truncadas da 2.1. |
+-| `seamless` | `--seamless` / `--no-seamless` | sim/não | Aproxima e iguala as bordas opostas em uma faixa de 6%. Desligado nos seis estudos porque as entradas 1K CC0 (e o recorte 4× centralizado do azulejo) já repetem perfeitamente sem borrar as bordas. |
++| `seamless` | `--seamless` / `--no-seamless` | sim/não | Aproxima as bordas opostas em uma faixa de 6% e, no modo legado, iguala os pixels extremos. Desligado nos seis estudos porque as entradas 1K CC0 (e o recorte 4× centralizado do azulejo) já repetem perfeitamente sem borrar as bordas. |
+ 
+-Para reproduzir uma receita, use `--recipe` e os arquivos de origem correspondentes. Os parâmetros explícitos da linha de comando têm prioridade. `strokes`, `ink` e `volume` ausentes ou em zero não executam os passes da 2.6 e mantêm compatibilidade bit a bit com as 18 receitas de referência 2.0, 2.1 e 2.2. Para a 2.0, 2.1 e 2.2, use o JSON da época: campos ausentes não herdam valores do preset atual. `grainAxis: "local"` só atua se `grain` for positivo.
++Para reproduzir uma receita, use `--recipe` e os arquivos de origem correspondentes. Os parâmetros explícitos da linha de comando têm prioridade. Em `paintingMode: "auto"` (o padrão), `strokes`, `ink` e `volume` todos ausentes ou em zero não executam os passes de pintura. Para a 2.0, 2.1 e 2.2, use o JSON da época: campos ausentes não herdam valores do preset atual. `grainAxis: "local"` só atua se `grain` for positivo.
++
++### Opções no JSON
++
++Acrescente estes campos a uma receita existente e abra o arquivo na interface ou com `--recipe`. Se omitidos, os resultados da 2.6 não mudam.
++
++| Campo | Padrão | Efeito |
++| --- | --- | --- |
++| `heightPolarity` | Ausente (legado) | Em `"auto"`, detecta uma teia elevada ou, na pedra, anticorrelação com a luminância em mapas não planos. `"normal"` não inverte; `"inverted"` aplica `h = 1 - h`. Ao definir o campo, o guia de pintura, o relevo, a oclusão, a segmentação dos blocos e a sombra usam a mesma orientação, sem nova inversão. Sem mapa, a estimativa tonal não muda. |
++| `unifiedLight` | `false` | Em `true`, usa o eixo `(0.56, 0.83)` no relevo e no volume por bloco. O *ray-march* caminha em direção à luz `(-0.56, -0.83)` e a rebatida ilumina a borda oposta. |
++| `flatBrickFallback` | `false` | Em `true`, só `brick` descarta o mapa se `P96.5 - P3.5 < 0.04` na amostra de altura reduzida. Todos os passes usam a rota sem mapa, inclusive a zona morta. Um mapa raso em `tile` continua válido. |
++| `seamlessMode` | `"legacy"` | Com `seamless: true`, `"periodic"` mantém a aproximação de bordas, mas dispensa a cópia final da linha e coluna iniciais. |
++| `paintingMode` | `"auto"` | `"on"` mantém a preparação e a limpeza de pintura mesmo quando `strokes`, `ink` e `volume` são zero. Só os passes com valor positivo atuam. `"off"` ignora os três valores. `"auto"` infere o modo como na 2.6. |
+ 
+ ## Etapas
+ 
+@@ -60,6 +72,8 @@ Para reproduzir uma receita, use `--recipe` e os arquivos de origem corresponden
+ 
+ Os filtros, o campo de tangentes, o mapa de detalhe e todas as grades de ruído dão a volta nas bordas do tile. Como as seis entradas 1K CC0 já são periódicas — incluindo o Azulejo floral no recorte 4× alinhado ao rejunte (`cropX: 0.5, cropY: 0.5`, fechando 2 × 2 flores inteiras) — os presets atuais usam `seamless: false` para não borrar 6% das bordas. Para fotos comuns ou recortes que não se repetem sozinhos, ative `--seamless` (ou **Costurar bordas** na interface) para aproximar as bordas em 6% e igualar os pixels extremos após a quantização. Confira sempre o mosaico 3×3.
+ 
++Para evitar a faixa duplicada de 1 px sem desligar a aproximação inicial, use `"seamlessMode": "periodic"`. Nesse modo, os pixels extremos são vizinhos no mosaico e não precisam ser idênticos.
++
+ ## Retoque e Godot
+ 
+ Importe a GPL no Aseprite ou no Krita. Pinte em uma camada nova: quebre repetições, conecte pequenas formas e escolha as quinas importantes, em vez de contornar tudo. As referências são uma direção artística, não uma meta de cópia automática. Retoques manuais não foram usados para mascarar os resultados da coleção.
+@@ -74,6 +88,6 @@ Em **Ajustes avançados > Carregar receita JSON**, abra o arquivo de uma ediçã
+ 
+ ## Verificação
+ 
+-Os seis resultados incluídos na coleção foram reabertos para conferir dimensões e cores exatas. Uma segunda execução confere determinismo. `painting` no relatório indica quantos índices mudam ao desligar cada operação isoladamente. As 18 receitas de referência 2.0, 2.1 e 2.2 são reprocessadas com controles ausentes e zerados. Os testes comparam hashes SHA-256 das entradas, dos pixels RGBA e dos PNGs. Use as versões de Node e Sharp do projeto ao verificar os arquivos. A qualidade estética ainda exige avaliação visual.
++Os seis resultados incluídos na coleção foram reabertos para conferir dimensões e cores exatas. Uma segunda execução confere determinismo. `painting` no relatório indica quantos índices mudam ao desligar cada operação isoladamente. As 18 receitas de referência 2.0, 2.1 e 2.2 são reprocessadas com controles ausentes e zerados. Os testes comparam hashes SHA-256 das entradas, dos pixels RGBA e dos PNGs. A referência adicional `scripts/baseline-2.6.json` foi renderizada pelo motor da main original (`a100b8e`) e fixa os hashes RGBA/PNG dos seis presets sem as opções. Use as versões de Node e Sharp do projeto ao verificar os arquivos. A qualidade estética ainda exige avaliação visual.
+ 
+ Fontes CC0: Poly Haven (cinco materiais) e TextureCan (azulejo Tiles 0097). Autores, URLs de origem e checksums ficam no `source.json` de cada material. Não há geração por IA nem chamadas a serviços de terceiros ao editar as texturas.
+diff --git a/public/pipeline/engine.mjs b/public/pipeline/engine.mjs
+index 2f01da2..6dba1fe 100644
+--- a/public/pipeline/engine.mjs
++++ b/public/pipeline/engine.mjs
+@@ -1,4 +1,4 @@
+-// Shared by the CLI and the browser worker. Missing paint controls always mean bypass.
++// Shared by the CLI and the browser worker.
+ export const ENGINE_VERSION = '2.6';
+ 
+ const clamp = (x, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, x));
+@@ -11,8 +11,9 @@ const bayer = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+ const percent = v => { const x = Number(v); return Number.isFinite(x) ? clamp(x, 0, 100) : 0; };
+ const fraction = v => { const x = v == null ? NaN : Number(v); return Number.isFinite(x) ? clamp(x) : 0.5; };
+ const splitRamp = profile => profile === 'metal' || profile === 'stone';
++const LIGHT_X = 0.56, LIGHT_Y = 0.83; // Magnitudes for a light at the top left.
+ 
+-// Fills every optional field. `delight: true` from 2.0 recipes equals 55.
++// Fills defaults. `delight: true` from 2.0 recipes equals 55.
+ export function normalizeRecipe(recipe) {
+   const cut = recipe.splitAt, rest = recipe.palette?.length - cut;
+   return {
+@@ -27,6 +28,11 @@ export function normalizeRecipe(recipe) {
+     zoom: [2, 4].includes(Number(recipe.zoom)) ? Number(recipe.zoom) : 1,
+     cropX: fraction(recipe.cropX), cropY: fraction(recipe.cropY),
+     seamless: Boolean(recipe.seamless),
++    heightPolarity: ['auto', 'normal', 'inverted'].includes(recipe.heightPolarity) ? recipe.heightPolarity : undefined,
++    unifiedLight: recipe.unifiedLight === true,
++    flatBrickFallback: recipe.flatBrickFallback === true,
++    seamlessMode: recipe.seamlessMode === 'periodic' ? 'periodic' : 'legacy',
++    paintingMode: ['on', 'off'].includes(recipe.paintingMode) ? recipe.paintingMode : 'auto',
+   };
+ }
+ 
+@@ -529,9 +535,28 @@ function hasWeb(fg, n) {
+   return false;
+ }
+ 
++// Some scans encode recesses as white. Look for a raised mortar web or, on stone,
++// an anti-correlation with luminance.
++function isInvertedElevation(height, n, lightAt) {
++  const total = height.length;
++  const local = blur(height, n, Math.max(3, Math.round(n / 24)));
++  const fgPos = new Uint8Array(total), fgNeg = new Uint8Array(total);
++  let sumL = 0, sumH = 0, product = 0;
++  for (let i = 0; i < total; i++) {
++    if (height[i] >= local[i] - 0.075) fgPos[i] = 1;
++    if (height[i] <= local[i] + 0.075) fgNeg[i] = 1;
++    if (lightAt) {
++      const l = lightAt(i);
++      sumL += l; sumH += height[i]; product += l * height[i];
++    }
++  }
++  return (hasWeb(fgPos, n) && !hasWeb(fgNeg, n)) ||
++    (lightAt !== null && product < sumL * sumH / total);
++}
++
+ // Paint on the continuous tone of each sub-ramp. Keep a separate, unpainted guide:
+ // neither dither nor a brush mark should be detected as a new block or contour.
+-function paintGuide(L, height, mapped, profile, lo, span, hlo, hspan, n) {
++function paintGuide(L, height, mapped, profile, lo, span, hlo, hspan, n, resolvedHeight) {
+   // Sparse joints may be outside both percentiles. A constant channel has no structure.
+   function normalize(p, low, width) {
+     if (width < 0.001) {
+@@ -547,44 +572,12 @@ function paintGuide(L, height, mapped, profile, lo, span, hlo, hspan, n) {
+   if (!depth) return light || new Float32Array(L.length);
+   if (!light || profile === 'brick' || profile === 'wood' || profile === 'tile') return depth;
+ 
+-  // Some scans encode the recesses of stone as white rather than black (forming a raised mortar web).
+-  const local = blur(depth, n, Math.max(3, Math.round(n / 24)));
+-  const fgPos = new Uint8Array(depth.length), fgNeg = new Uint8Array(depth.length);
+-  let sumL = 0, sumH = 0, product = 0;
+-  for (let i = 0; i < L.length; i++) {
+-    sumL += light[i]; sumH += depth[i]; product += light[i] * depth[i];
+-    if (depth[i] >= local[i] - 0.075) fgPos[i] = 1;
+-    if (depth[i] <= local[i] + 0.075) fgNeg[i] = 1;
+-  }
+-  const inverted = (hasWeb(fgPos, n) && !hasWeb(fgNeg, n)) || (profile === 'stone' && product < sumL * sumH / L.length);
++  const inverted = !resolvedHeight && isInvertedElevation(depth, n, profile === 'stone' ? i => light[i] : null);
+   const weight = profile === 'stone' ? 0.65 : 0.32;
+   for (let i = 0; i < L.length; i++) depth[i] = (1 - weight) * light[i] + weight * (inverted ? 1 - depth[i] : depth[i]);
+   return depth;
+ }
+ 
+-// Pure un-inverted elevation for directional cast shadows (never mixed with albedo luminance).
+-function uninvertElevation(height, L, lo, span, profile, n) {
+-  const total = height.length;
+-  const local = blur(height, n, Math.max(3, Math.round(n / 24)));
+-  const fgPos = new Uint8Array(total), fgNeg = new Uint8Array(total);
+-  let sumL = 0, sumH = 0, product = 0;
+-  const hasLight = span >= 0.001;
+-  for (let i = 0; i < total; i++) {
+-    if (height[i] >= local[i] - 0.075) fgPos[i] = 1;
+-    if (height[i] <= local[i] + 0.075) fgNeg[i] = 1;
+-    if (hasLight && profile === 'stone') {
+-      const l = clamp((L[i] - lo) / span);
+-      sumL += l; sumH += height[i]; product += l * height[i];
+-    }
+-  }
+-  const inverted = (hasWeb(fgPos, n) && !hasWeb(fgNeg, n)) ||
+-    (hasLight && profile === 'stone' && product < sumL * sumH / total);
+-  if (!inverted) return height;
+-  const out = new Float32Array(total);
+-  for (let i = 0; i < total; i++) out[i] = 1 - height[i];
+-  return out;
+-}
+-
+ // Light periodic morphological cleanup on split sub-ramps (stone/metal) to drop 1-2 px fractal
+ // micro-islands and wispy peninsulas before block shading, brushstrokes, and ink.
+ function cleanSubRampMask(groups, band, n, levels, tops, joints, profile) {
+@@ -709,7 +702,7 @@ function brightMortar(guide, n) {
+ // Flood the faces between recesses, across tile boundaries. Unwrapped coordinates
+ // give each piece its own center, even when half of it is on the opposite edge.
+ function shadeBlocks(surface, strength, profile, hasElevation, hspan) {
+-  const { n, guide, band, groups, tops, joints } = surface;
++  const { n, guide, band, groups, tops, joints, resolvedHeight, unifiedLight } = surface;
+   const total = n * n, mask = n - 1;
+   const flatHeight = hasElevation && hspan < 0.04;
+   const dx = [-1, 1, 0, 0], dy = [0, 0, -1, 1];
+@@ -736,7 +729,7 @@ function shadeBlocks(surface, strength, profile, hasElevation, hspan) {
+       if (guide[i] >= local[i] - 0.075) fgPos[i] = 1;
+       if (guide[i] <= local[i] + 0.075) fgNeg[i] = 1;
+     }
+-    const invertedWeb = !mortar && hasWeb(fgPos, n) && !hasWeb(fgNeg, n);
++    const invertedWeb = !resolvedHeight && !mortar && hasWeb(fgPos, n) && !hasWeb(fgNeg, n);
+     if (invertedWeb) for (let i = 0; i < total; i++) guide[i] = 1 - guide[i];
+     const fg = invertedWeb ? fgNeg : fgPos;
+     for (let i = 0; i < total; i++) {
+@@ -752,6 +745,8 @@ function shadeBlocks(surface, strength, profile, hasElevation, hspan) {
+ 
+   const tints = [0], blockSizes = [0];
+   const accent = new Float32Array(total).fill(1);
++  const slopeX = unifiedLight ? LIGHT_X : 0.58, slopeY = unifiedLight ? LIGHT_Y : 0.82;
++  const bounceX = unifiedLight ? LIGHT_X : 0.28, bounceY = unifiedLight ? LIGHT_Y : 0.96;
+   let nextId = 0;
+   const stepLimit = flatHeight ? 0.11 : 0.19;
+   for (let start = 0; start < total; start++) {
+@@ -833,11 +828,11 @@ function shadeBlocks(surface, strength, profile, hasElevation, hspan) {
+       const nx = depth(at(x + reach, y)) - depth(at(x - reach, y));
+       const ny = depth(at(x, y + reach)) - depth(at(x, y - reach));
+       const norm = Math.max(reach, Math.hypot(nx, ny));
+-      const bevel = (0.56 * nx + 0.83 * ny) / norm;
+-      const slope = 0.58 * (cx - xPos[i]) * sx + 0.82 * (cy - yPos[i]) * sy;
++      const bevel = (LIGHT_X * nx + LIGHT_Y * ny) / norm;
++      const slope = slopeX * (cx - xPos[i]) * sx + slopeY * (cy - yPos[i]) * sy;
+       const edge = 1 - smoothstep(0.04, 0.72, (distance[i] - 0.5) / radius);
+       const rimBounce = 1 - smoothstep(0.0, 0.36, (distance[i] - 0.5) / radius);
+-      const bounce = 0.055 * rimBounce * clamp((-0.28 * nx - 0.96 * ny) / norm);
++      const bounce = 0.055 * rimBounce * clamp((-bounceX * nx - bounceY * ny) / norm);
+       const light = 0.135 * slopeGain * slope + 0.19 * bevelGain * edge * bevel +
+         0.035 * blockAccent - 0.064 * bevelGain * edge + bounce * bevelGain + tints[id];
+       band[i] = clamp(band[i] + strength * (light * top + 0.27 * (mean - band[i])), 0, top);
+@@ -1029,7 +1024,7 @@ function overpaintBoundaries({ n, guide, band, groups, tops, joints, blocks, blo
+       const reach = (1.45 + 1.25 * rH) * scale * (0.7 + 0.3 * strength);
+       const skew = (rAsym - 0.5) * 0.75 * scale;
+       const baseTone = origBand[bestI];
+-      const padLit = clamp((-0.56 * vx - 0.83 * vy) * 0.5 + 0.5);
++      const padLit = clamp((-LIGHT_X * vx - LIGHT_Y * vy) * 0.5 + 0.5);
+       const ext = Math.ceil(Math.max(halfW + Math.abs(skew), reach) + 1);
+       const boxW = ext * 2 + 1;
+       const cand = new Uint8Array(boxW * boxW);
+@@ -1121,7 +1116,7 @@ function castShadows({ n, band, groups, tops, joints }, pureHeight, strength) {
+   const mask = n - 1, scale = Math.max(0.5, n / 256);
+   const maxSteps = Math.max(2, Math.round(5 * n / 256));
+   const hField = blur(pureHeight, n, 1);
+-  const lx = -0.56, ly = -0.83, slopeTan = 0.04;
++  const lx = -LIGHT_X, ly = -LIGHT_Y, slopeTan = 0.04;
+   const depth = Math.min(1, Math.pow(strength, 0.72)) * 0.33;
+   const sample = (fx, fy) => {
+     const x0 = Math.floor(fx), y0 = Math.floor(fy), tx = fx - x0, ty = fy - y0;
+@@ -1488,6 +1483,7 @@ function clusterCharcoalDither(clean, preDither, inDither, band, groups, tops, j
+ export function stylize(rgba, heightRgba, input) {
+   const recipe = normalizeRecipe(input);
+   const { size: n, profile, palette, simplify, relief, dither, delight, calm, grain, grout, brush, ao, seamless } = recipe;
++  const { heightPolarity, unifiedLight, flatBrickFallback, seamlessMode, paintingMode } = recipe;
+   if (![64, 128, 256, 512].includes(n) || rgba.length !== n * n * 16) throw Error('Invalid input dimensions');
+   if (heightRgba && heightRgba.length !== rgba.length) throw Error('Invalid height dimensions');
+   if (!isPalette(palette)) throw Error('Invalid palette');
+@@ -1503,11 +1499,17 @@ export function stylize(rgba, heightRgba, input) {
+     planes[2][i] = 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s;
+   }
+   if (seamless) planes.forEach(p => closeEdges(p, w));
+-  let elevation = null;
++  let elevation = null, mappedHeight = null, mappedRange = null;
+   if (heightRgba) {
+     elevation = new Float32Array(count);
+     for (let i = 0; i < count; i++) elevation[i] = heightRgba[i * 4] / 255;
+     if (seamless) closeEdges(elevation, w);
++    // Drop a flat brick map before it can affect even the upstream dead zone.
++    if (flatBrickFallback && profile === 'brick') {
++      mappedHeight = down2(elevation, n);
++      mappedRange = range(mappedHeight, 0.035, 0.965);
++      if (mappedRange[1] < 0.04) elevation = mappedHeight = mappedRange = null;
++    }
+   }
+ 
+   // Delight: a soft high-pass with a large radius. Up to 55 only the strength grows;
+@@ -1531,8 +1533,8 @@ export function stylize(rgba, heightRgba, input) {
+   const radius = Math.max(1, Math.round((1 + simplify * 0.075) * n / 256 * (profile === 'tile' ? 0.42 : 1)));
+   const fidelity = profile === 'tile' ? 0.85 : 0.12;
+   const local = grain > 0 && recipe.grainAxis === 'local', charcoal = brush > 0 && dither > 0;
+-  const painting = recipe.strokes > 0 || recipe.ink > 0 || recipe.volume > 0;
+-  const flow = local || charcoal || recipe.strokes > 0 ? tangents(planes, n) : null;
++  const painting = paintingMode === 'on' || (paintingMode === 'auto' && (recipe.strokes > 0 || recipe.ink > 0 || recipe.volume > 0));
++  const flow = local || charcoal || (painting && recipe.strokes > 0) ? tangents(planes, n) : null;
+   let axis = null;
+   if (local) {
+     planes = localKuwahara(planes, n, radius, grain / 100, fidelity, flow);
+@@ -1552,13 +1554,23 @@ export function stylize(rgba, heightRgba, input) {
+   // With a dead zone the tone range comes from the surface before flattening,
+   // so the dominant color keeps its natural place on the ramp.
+   const [lo, span] = range(toneGuide || L);
+-  const height = elevation ? down2(elevation, n) : L.slice();
+-  const [hlo, hspan] = range(height, 0.035, 0.965);
+-  const guide = painting ? paintGuide(L, height, Boolean(elevation), profile, lo, span, hlo, hspan, n) : null;
++  const mapped = elevation !== null;
++  const height = mappedHeight ?? (mapped ? down2(elevation, n) : L.slice());
++  let [hlo, hspan] = mappedRange ?? range(height, 0.035, 0.965);
++  const lightAt = profile === 'stone' && span >= 0.001 ? i => clamp((L[i] - lo) / span) : null;
++  const resolvedHeight = mapped && heightPolarity !== undefined;
++  // Resolve the raw height once, before AO or derivatives. Only legacy recipes
++  // retain the per-pass polarity heuristics in the guide, segmentation and shadows.
++  if (resolvedHeight && (heightPolarity === 'inverted' || (heightPolarity === 'auto' && hspan >= 0.04 &&
++      isInvertedElevation(height.map(h => clamp((h - hlo) / hspan)), n, lightAt)))) {
++    for (let i = 0; i < total; i++) height[i] = 1 - height[i];
++    [hlo, hspan] = range(height, 0.035, 0.965);
++  }
++  const guide = painting ? paintGuide(L, height, mapped, profile, lo, span, hlo, hspan, n, resolvedHeight) : null;
+   const shadow = ao > 0 ? ambientOcclusion(height, n, hspan) : null;
+   for (let i = 0; i < total; i++) height[i] = clamp((height[i] - hlo) / hspan);
+-  const pureHeight = painting && Boolean(elevation) && hspan >= 0.04 && recipe.volume > 0
+-    ? uninvertElevation(height, L, lo, span, profile, n) : null;
++  const pureHeight = painting && mapped && hspan >= 0.04 && recipe.volume > 0
++    ? (!resolvedHeight && isInvertedElevation(height, n, lightAt) ? height.map(h => 1 - h) : height) : null;
+   const form = blur(height, n, 1), macro = blur(form, n, Math.max(2, Math.round(n / 64)));
+   const band = new Float32Array(total), groups = new Uint8Array(total);
+   const indices = new Uint8Array(total);
+@@ -1575,7 +1587,7 @@ export function stylize(rgba, heightRgba, input) {
+     const dy = form[((y + 1) % n) * n + x] - form[((y + n - 1) % n) * n + x];
+     const edge = Math.abs(dx) + Math.abs(dy);
+     let t = 0.08 + value * 0.82;
+-    if (profile === 'brick' && heightRgba) {
++    if (profile === 'brick' && mapped) {
+       const face = clamp((h - 0.13) / 0.26);
+       t = 0.055 + face * (0.24 + 0.39 * value + 0.18 * h);
+     } else if (profile === 'stone') {
+@@ -1586,9 +1598,9 @@ export function stylize(rgba, heightRgba, input) {
+       t = groups[i] ? clamp(value * 2.7 + 0.15) : clamp((value - 0.36) * 1.55);
+     } else if (profile === 'tile') t = clamp((L[i] - A[i] * 1.65 - lo) / span);
+     else if (profile === 'wood') t = value * 0.7 + h * 0.20 + 0.035;
+-    const bevel = edge > 0.075 ? clamp((dx + dy) * 1.05, -0.28, 0.25) : 0;
++    const bevel = edge > 0.075 ? clamp((unifiedLight ? LIGHT_X * dx + LIGHT_Y * dy : dx + dy) * 1.05, -0.28, 0.25) : 0;
+     const crease = Math.min(0, h - macro[i] + 0.065);
+-    const shade = (bevel + crease * 0.7) * (relief / 65) * (heightRgba ? 1 : 0.38);
++    const shade = (bevel + crease * 0.7) * (relief / 65) * (mapped ? 1 : 0.38);
+     // Inside a calm area the relief would only redraw the grain that was just flattened.
+     t += calmMap ? shade * (1 - 0.9 * calmMap[i]) : shade;
+     band[i] = clamp(t) * tops[groups[i]];
+@@ -1599,7 +1611,7 @@ export function stylize(rgba, heightRgba, input) {
+     if (calmMap) centerModes(band, groups, split ? [0, levels] : [0], tops);
+     if (grout > 0) joints = reinforceJoints(band, groups, n, tops, grout / 100);
+     // Do not feed the soft shadow into line detection or dither a solid ink pixel.
+-    const strength = ao / 100 * (elevation ? 0.34 : 0.2);
++    const strength = ao / 100 * (mapped ? 0.34 : 0.2);
+     for (let i = 0; i < total; i++) {
+       if (shadow && joints?.[i] !== 2) {
+         const depth = shadow[i] * strength * (calmMap ? 1 - 0.65 * calmMap[i] : 1);
+@@ -1611,8 +1623,8 @@ export function stylize(rgba, heightRgba, input) {
+   if (painting) {
+     if (recipe.ink > 0 && !joints) joints = new Uint8Array(total);
+     if (split) cleanSubRampMask(groups, band, n, levels, tops, joints, profile);
+-    const surface = { n, guide, band, groups, tops, joints, blocks: null, blockSizes: null, accent: null };
+-    if (recipe.volume > 0) shadeBlocks(surface, recipe.volume / 100, profile, Boolean(elevation), hspan);
++    const surface = { n, guide, band, groups, tops, joints, resolvedHeight, unifiedLight, blocks: null, blockSizes: null, accent: null };
++    if (recipe.volume > 0) shadeBlocks(surface, recipe.volume / 100, profile, mapped, hspan);
+     const base = recipe.strokes > 0 || (recipe.ink > 0 && Boolean(pureHeight)) ? band.slice() : band;
+     if (recipe.strokes > 0) {
+       paintStrokes(surface, base, planes, flow, recipe.strokes / 100, axis, grain, profile);
+@@ -1733,7 +1745,7 @@ export function stylize(rgba, heightRgba, input) {
+     }
+     if (painting && bristles) clusterCharcoalDither(clean, preDither, inDither, band, groups, tops, joints, flow, n, brush / 100);
+   }
+-  if (seamless) {
++  if (seamless && seamlessMode === 'legacy') {
+     for (let y = 0; y < n; y++) clean[y * n + n - 1] = clean[y * n];
+     clean.set(clean.slice(0, n), (n - 1) * n);
+   }
+diff --git a/scripts/baseline-2.6.json b/scripts/baseline-2.6.json
+new file mode 100644
+index 0000000..7002b41
+--- /dev/null
++++ b/scripts/baseline-2.6.json
+@@ -0,0 +1,20 @@
++{
++  "engine": "2.6",
++  "commit": "a100b8e79df58311a243fdd313834b4f226a7676",
++  "pixels": {
++    "brick": "574472ecbd90c26a6b55ed3f386d9773bbf20fb297fb7da717fbdafbce523ef3",
++    "stone": "2b4f8d556e2d29a87828d26cc3b8958f2bb9170872140535fcb267ae2643b076",
++    "wood": "329fd2e013b6718c24553b4620222c9903983482783e90bb07e0630d45a1081a",
++    "tile": "565b61f511c72ccfcaf5d4e04e12d16c743eafd7c12fd267efb042c346778d05",
++    "metal": "3baae8bdf2d198ed81e427f211a294a3451736ee51f62c37324c9c306339ed5b",
++    "plaster": "da20c46f7630b024da8deba913a5e2908e29e09da625c0a7424ab75affd71892"
++  },
++  "png": {
++    "brick": "57e5fbb853a26b6ebb40fd457f57c8d4ea5be7e9c871a7727a1d16c9286bb2da",
++    "stone": "c7ab3885b32f5c6912b8da9c45ebbf659c100c2bddbc88caa95138d51cc20493",
++    "wood": "9486c5124d8eeb2c31ca94fd65afcce80a021a6f9eb671969a579f85c808eb9c",
++    "tile": "e81cfab7aa339537aeb92151455bfea85d76d535317fe1c419938d2d09a99882",
++    "metal": "411060147aa0caa57de2e82e73c53bdce0144fbc791b3772eb852df0553dd6fb",
++    "plaster": "2446b10498b15d62a0a2bebb755826277a8a7a920c16d9cf2a0efbc49bbea174"
++  }
++}
+\ No newline at end of file
+diff --git a/scripts/check-output.mjs b/scripts/check-output.mjs
+index ce0f09e..81738a6 100644
+--- a/scripts/check-output.mjs
++++ b/scripts/check-output.mjs
+@@ -14,13 +14,13 @@ export async function checkPng(png, { size, palette }) {
+   return { pixels: data, colors: actual.size };
+ }
+ 
+-export async function checkMosaic(png, pixels, { size: n, seamless }) {
++export async function checkMosaic(png, pixels, { size: n, seamless, seamlessMode }) {
+   const { data, info } = await sharp(png).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+   assert.deepEqual([info.width, info.height, info.channels], [n * 3, n * 3, 4]);
+   const stride = n * 4;
+   for (let y = 0; y < n; y++) {
+     const row = pixels.subarray(y * stride, (y + 1) * stride);
+-    if (seamless) {
++    if (seamless && seamlessMode !== 'periodic') {
+       assert.equal(row.readUInt32BE(0), row.readUInt32BE(stride - 4), `Left/right seam at y=${y}`);
+       assert.equal(pixels.readUInt32BE(y * 4), pixels.readUInt32BE((n - 1) * stride + y * 4), `Top/bottom seam at x=${y}`);
+     }
+diff --git a/scripts/render-materials.mjs b/scripts/render-materials.mjs
+index cae7d31..9a73c30 100644
+--- a/scripts/render-materials.mjs
++++ b/scripts/render-materials.mjs
+@@ -48,7 +48,9 @@ for (const version of ['2.0', '2.1', '2.2']) {
+ }
+ 
+ checkEffects();
++await checkRecipeOptions();
+ 
++const baseline26 = JSON.parse(await fs.readFile('scripts/baseline-2.6.json', 'utf8'));
+ for (const preset of presets) {
+   const directory = `public/materials/${preset.id}`;
+   const source = JSON.parse(await fs.readFile(`${directory}/source.json`, 'utf8'));
+@@ -59,9 +61,14 @@ for (const preset of presets) {
+   const { pixels, colors } = await checkPng(encoded, preset);
+   assert(colors >= 4 && colors === result.usedColors);
+   assert(pixels.equals(Buffer.from(result.pixels)), 'Encoding changed a pixel');
++  const sha256 = hash('sha256', encoded);
++  assert.equal(hash('sha256', result.pixels), baseline26.pixels[preset.id], `${preset.name}: changed 2.6 RGBA`);
++  assert.equal(sha256, baseline26.png[preset.id], `${preset.name}: changed 2.6 PNG`);
+   const again = stylize(rgb, height, preset);
+   assert.deepEqual(again.pixels, result.pixels);
+   assert.deepEqual(again.indices, result.indices);
++  const neutral = stylize(rgb, height, { ...preset, unifiedLight: false, flatBrickFallback: false, seamlessMode: 'legacy', paintingMode: 'auto' });
++  assert.deepEqual(neutral.indices, result.indices, `${preset.name}: explicit defaults changed the 2.6 output`);
+   const painting = {};
+   for (const key of Object.keys(noPaint)) {
+     const without = stylize(rgb, height, { ...preset, [key]: 0 });
+@@ -75,7 +82,7 @@ for (const preset of presets) {
+   assert.deepEqual(JSON.parse(await fs.readFile(`${directory}/recipe.json`, 'utf8')), preset);
+   tests.push({ material: preset.name, dimensions: [preset.size, preset.size], zoom: preset.zoom || 1, colors,
+     sourceChecksum: 'verified', palette: 'exact', paletteLength: preset.palette.length, deterministic: true,
+-    mosaic: '9 identical tiles', oppositeEdges: preset.seamless ? 'identical' : 'periodic', painting, sha256: hash('sha256', encoded) });
++    mosaic: '9 identical tiles', oppositeEdges: preset.seamless && preset.seamlessMode !== 'periodic' ? 'identical' : 'periodic', painting, sha256 });
+   materials.push({ ...preset, source, usedColors: colors });
+ 
+   // Web copies of the inputs. They are bundled into the page, so the built index.html works on its own.
+@@ -87,7 +94,7 @@ for (const preset of presets) {
+ 
+   for (const file of ['original.jpg', 'height.jpg', 'illustrated.png', 'preview.png', 'mosaic.png', 'palette.gpl', 'recipe.json', 'source.json'])
+     bundle[`${preset.id}/${file}`] = await fs.readFile(path.join(directory, file));
+-  console.log('PASS', preset.name, `${preset.size}x${preset.size}`, `${colors}/${preset.palette.length} exact colors`, 'deterministic, mosaic and seams verified');
++  console.log('PASS', preset.name, `${preset.size}x${preset.size}`, `${colors}/${preset.palette.length} exact colors`, 'identical 2.6 RGBA and PNG, deterministic, mosaic and seams verified');
+ }
+ 
+ // Also keep direct public URLs in sync with the worker and the downloadable source ZIP.
+@@ -149,6 +156,45 @@ async function checkCli(version, baseline) {
+   } finally { await fs.rm(dir, { recursive: true, force: true }); }
+ }
+ 
++async function checkRecipeOptions() {
++  const [stone, brick, tile, wood] = await Promise.all(['stone', 'brick', 'tile', 'wood'].map(async id => {
++    const preset = presets.find(r => r.id === id), dir = `public/materials/${id}`;
++    const [rgb, height] = await Promise.all([decodeFile(`${dir}/original.jpg`, preset), decodeFile(`${dir}/height.jpg`, preset)]);
++    return { height, run: (opts, map = height) => stylize(rgb, map, { ...preset, ...opts }).indices };
++  }));
++
++  const complemented = stone.height.map((v, i) => i % 4 === 3 ? v : 255 - v);
++  for (const opts of [{ unifiedLight: true }, noPaint, { ...noPaint, volume: 100, relief: 0, ao: 0 }]) {
++    // Isolate the non-paint relief/AO and the guide/block/ray paths as well as testing them together.
++    const normal = stone.run({ ...opts, heightPolarity: 'normal' }, complemented);
++    assert.deepEqual(stone.run({ ...opts, heightPolarity: 'inverted' }), normal);
++    assert.deepEqual(stone.run({ ...opts, heightPolarity: 'auto' }), normal);
++    assert.deepEqual(stone.run({ ...opts, heightPolarity: 'auto' }, complemented), normal);
++    assert.notDeepEqual(stone.run({ ...opts, heightPolarity: 'normal' }), normal, 'Explicit normal polarity was ignored');
++    assert.notDeepEqual(stone.run(opts), normal, 'Missing polarity did not retain the legacy path');
++  }
++  console.log('PASS stone height polarity shared by relief, AO, painting guide, block shading and ray marching');
++
++  const flat128 = brick.height.map((_, i) => i % 4 === 3 ? 255 : 128);
++  const tonal = brick.run({ calm: 55 }, null), flatBrickFallback = { flatBrickFallback: true };
++  assert.deepEqual(brick.run({ calm: 55, ...flatBrickFallback }, flat128), tonal, 'Flat brick did not take the complete no-map path');
++  assert.notDeepEqual(brick.run({ calm: 55 }, flat128), tonal, 'Flat brick fallback must be opt-in');
++  assert.deepEqual(brick.run(flatBrickFallback), brick.run({}), 'Nonflat brick height was discarded');
++  const glazed = tile.height.map((v, i) => i % 4 === 3 ? v : 126 + v % 4);
++  assert.deepEqual(tile.run(flatBrickFallback, glazed), tile.run({}, glazed), 'Tile lost a legitimate nearly flat map');
++  assert.notDeepEqual(tile.run({}, glazed), tile.run({}, null), 'Tile fixture does not exercise the flat-map path');
++  console.log('PASS flat 128 brick uses albedo relief without discarding shallow tile or nonflat brick maps');
++
++  const changed = (a, b) => a.reduce((sum, v, i) => sum + Number(v !== b[i]), 0);
++  const auto0 = wood.run(noPaint), auto1 = wood.run({ ...noPaint, strokes: 1, paintingMode: 'auto' });
++  const [on0, on1, on2] = [0, 1, 2].map(strokes => wood.run({ ...noPaint, strokes, paintingMode: 'on' }));
++  const jump = changed(auto0, auto1), first = changed(on0, on1), next = changed(on1, on2);
++  assert.deepEqual(auto1, on1, 'Explicit mode changed the already-active paint path');
++  assert.deepEqual(wood.run({ paintingMode: 'off' }), auto0, 'Forced off did not suppress nonzero paint passes');
++  assert(first > 0 && next > 0 && first <= 2 * next && first < jump / 10, 'Wood filter still jumped at 0% with paintingMode on');
++  console.log(`PASS wood strokes 0% -> 1%: ${first} changed pixels with paintingMode on vs ${jump} in auto (${next} from 1% -> 2%)`);
++}
++
+ function checkEffects() {
+   const n = 128, w = n * 2;
+   const scan = fn => {
+@@ -444,4 +490,36 @@ function checkEffects() {
+   assert.equal(isolated8(sparseBayer), (n / 4) * (n / 4) * 2, 'Sparse Bayer 4x4 dots broken by cluster logic');
+   assert.deepEqual(run(field, flat, { profile: 'brick', strokes: 100, brush: 100, dither: 0 }), marks, 'Zero-dither brush bypass broken');
+   console.log('PASS L-corner thinning with 8-connectivity, selective tile corner AA, and painterly charcoal clusters');
++
++  // The lit shoulder of a transposed height step is symmetric at 45 degrees, but
++  // the y-directed slope must become brighter with the shared top-left light.
++  const step = t => t >= n / 4 && t < 3 * n / 4 ? 190 : 45;
++  const stepX = scan(x => step(x)), stepY = scan((x, y) => step(y));
++  const shoulderX = 64 * n + 30, shoulderY = 30 * n + 64;
++  assert.equal(run(flat, stepX, { relief: 65 })[shoulderX], run(flat, stepY, { relief: 65 })[shoulderY]);
++  const sharedLight = { relief: 65, unifiedLight: true };
++  const litX = run(flat, stepX, sharedLight), litY = run(flat, stepY, sharedLight);
++  assert(litY[shoulderY] > litX[shoulderX] && litX[shoulderX] > litX[64 * n + 28], 'Relief did not align to the shared light');
++
++  const unifiedBlocks = { volume: 100, unifiedLight: true, heightPolarity: 'normal' };
++  const litUnified = run(flat, blocks, unifiedBlocks);
++  const wrappedUnified = run(flat, scan((x, y) => pieces((x + 29) % n, (y + 22) % n)), unifiedBlocks);
++  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++)
++    assert.equal(wrappedUnified[y * n + x], litUnified[((y + 22) % n) * n + (x + 29) % n], 'Unified light split a wrapped block');
++  console.log('PASS unified relief direction and periodic block lighting');
++
++  const uneven = scan((x, y) => 64 + x + y * 0.5 + 40 * Math.sin(y * Math.PI / 14));
++  const stitched = { dither: 100, seamless: true };
++  const periodic = run(uneven, null, { ...stitched, seamlessMode: 'periodic' });
++  const legacy = run(uneven, null, stitched);
++  assert(periodic.subarray(0, n).some((v, x) => v !== periodic[(n - 1) * n + x]), 'Periodic mode duplicated the first row');
++  assert(periodic.some((v, i) => i % n === n - 1 && v !== periodic[i - n + 1]), 'Periodic mode duplicated the first column');
++  const copied = periodic.slice();
++  for (let y = 0; y < n; y++) copied[y * n + n - 1] = copied[y * n];
++  copied.set(copied.subarray(0, n), (n - 1) * n);
++  assert.deepEqual(copied, legacy, 'Periodic mode changed more than the final border copy');
++  const rawEdges = run(uneven, null, { dither: 100 });
++  assert.notDeepEqual(periodic, rawEdges, 'Periodic mode skipped the early edge blend');
++  assert.deepEqual(run(uneven, null, { dither: 100, seamlessMode: 'periodic' }), rawEdges, 'Periodic mode enabled seamless implicitly');
++  console.log('PASS periodic seamless keeps edge blending but does not duplicate either border');
+ }
+diff --git a/scripts/smoke-test.mjs b/scripts/smoke-test.mjs
+index 7f460a6..e2cefd5 100644
+--- a/scripts/smoke-test.mjs
++++ b/scripts/smoke-test.mjs
+@@ -246,6 +246,34 @@ try {
+   await page.getByRole('button', { name: 'Restaurar parâmetros', exact: true }).click();
+   pass('JSON import restores 2.0, 2.2 toggle parity, short ramps and 2.6 and rejects incompatible or invalid recipes');
+ 
++  const options = { heightPolarity: 'normal', unifiedLight: true, flatBrickFallback: true, seamlessMode: 'periodic', paintingMode: 'on' };
++  await importRecipe({ ...saved, ...options, unifiedLight: 'true' });
++  await page.getByRole('alert').filter({ hasText: 'unifiedLight' }).waitFor();
++  await importRecipe({ ...saved, ...options, strokes: 0, ink: 0, volume: 0 });
++  await page.waitForFunction(() => JSON.parse(localStorage.getItem('texellab.2.recipes')).brick?.paintingMode === 'on');
++  assert.equal(await painting.getAttribute('aria-checked'), 'true');
++  for (const [name] of paints) assert.equal(await slider(name).inputValue(), '0');
++  await slider('Pinceladas').fill('25');
++  const forced = await snapshot();
++  await page.getByRole('button', { name: 'Exportar textura', exact: true }).click();
++  await page.getByRole('radio', { name: /Pacote completo/ }).check();
++  const optedInZip = unzipSync(await download('browser-opt-in', page.getByRole('button', { name: 'Baixar ZIP' }), '.zip'));
++  const optedInRecipe = JSON.parse(text(optedInZip['recipe.json']));
++  for (const [key, value] of Object.entries(options)) assert.equal(optedInRecipe[key], value, `Dropped ${key} on export`);
++  const periodicPng = await checkPng(optedInZip['illustrated.png'], optedInRecipe);
++  await checkMosaic(optedInZip['mosaic-3x3.png'], periodicPng.pixels, optedInRecipe);
++  await page.reload(); await page.waitForLoadState('networkidle');
++  await advanced();
++  assert.equal(await snapshot(), forced, 'Reload changed the opted-in recipe');
++  await painting.click();
++  assert.equal(await painting.getAttribute('aria-checked'), 'false');
++  assert.equal(await slider('Pinceladas').inputValue(), '25');
++  assert.notEqual(await snapshot(), forced);
++  await painting.click();
++  assert.equal(await snapshot(), forced);
++  await page.getByRole('button', { name: 'Restaurar parâmetros', exact: true }).click();
++  pass('Opt-in JSON fields round-trip, periodic mosaics export, and the explicit paint switch retains amounts');
++
+   await page.getByRole('button', { name: 'Abrir Pedra com musgo', exact: true }).click();
+   await countPicker.selectOption('15');
+   await page.getByLabel('Cor 15 da paleta', { exact: true }).fill('#b5ce86');
+@@ -299,7 +327,8 @@ try {
+   await page.getByRole('button', { name: 'Ver relatório de testes' }).click(); assert.equal(await page.locator('.report-table>div').count(), 6);
+   const report = JSON.parse(text(await download('test-report', page.getByRole('link', { name: 'Baixar relatório JSON' }), '.json')));
+   assert.equal(report.tests.length, 6);
+-  assert(report.tests.every((t, i) => t.mosaic === '9 identical tiles' && t.oppositeEdges === (materials[i].seamless ? 'identical' : 'periodic')));
++  assert(report.tests.every((t, i) => t.mosaic === '9 identical tiles' &&
++    t.oppositeEdges === (materials[i].seamless && materials[i].seamlessMode !== 'periodic' ? 'identical' : 'periodic')));
+   assert.equal(report.engine, 'TexelLab 2.6');
+   for (const version of ['2.0', '2.1', '2.2'])
+     assert.equal(report.compatibility.filter(t => t.recipe === version && t.pixels === 'identical' && t.png === 'identical').length, 6);
+diff --git a/src/components/Dialogs.tsx b/src/components/Dialogs.tsx
+index 8c43523..d9fa9eb 100644
+--- a/src/components/Dialogs.tsx
++++ b/src/components/Dialogs.tsx
+@@ -73,7 +73,7 @@ export function ReportDialog({ materials, onClose }: { materials: Material[]; on
+   return <Modal title="Relatório de testes" eyebrow={`VALIDAÇÃO / PIPELINE ${ENGINE_VERSION}`} onClose={onClose}>
+     <p className="modal-description">As seis texturas usam apenas as cores da rampa e se repetem pixel a pixel em outra execução. As 18 receitas de referência das versões 2.0, 2.1 e 2.2 mantêm os mesmos pixels e PNGs.</p>
+     <div className="report-table">{materials.map(m => <div key={m.id}><Check size={15} /><span>{m.name}</span><small>{m.size}²{m.zoom && m.zoom > 1 ? ` · recorte ${m.zoom}×` : ''} · {m.usedColors} cores</small></div>)}</div>
+-    <p className="form-hint">Verificamos cada pixel das nove cópias do mosaico e a continuidade periódica das bordas (ou igualdade exata quando Costurar bordas está ativo). Em fotos importadas, inspecione também o alinhamento do desenho.</p>
++    <p className="form-hint">Verificamos cada pixel das nove cópias do mosaico e a continuidade periódica das bordas (ou igualdade exata com a costura no modo legado). Em fotos importadas, inspecione também o alinhamento do desenho.</p>
+     <a className="button button-primary full-button" href="#relatorio" onClick={e => { e.preventDefault(); downloadReport() }}><FileJson size={16} />Baixar relatório JSON</a>
+   </Modal>
+ }
+diff --git a/src/components/Workbench.tsx b/src/components/Workbench.tsx
+index fff011b..2879b3a 100644
+--- a/src/components/Workbench.tsx
++++ b/src/components/Workbench.tsx
+@@ -70,13 +70,18 @@ function RangeField({ name, label = name, value, onChange, hint }: { name: strin
+     <input type="range" min="0" max="100" value={value} aria-label={name} aria-description={hint} onChange={e => onChange(Number(e.target.value))} style={{ '--fill': `${value}%` } as CSSProperties} /></label>
+ }
+ 
+-type Paint = Pick<Recipe, 'strokes' | 'ink' | 'volume'>
++type Paint = Pick<Recipe, 'strokes' | 'ink' | 'volume' | 'paintingMode'>
+ 
+ function PaintControls({ material, recipe, onChange }: { material: Material; recipe: Recipe; onChange: (patch: Partial<Paint>) => void }) {
+   const lastPaint = useRef(new Map<string, Paint>())
+-  const { strokes, ink, volume } = recipe
+-  const enabled = strokes + ink + volume > 0
++  const { strokes, ink, volume, paintingMode } = recipe
++  const forced = paintingMode === 'on' || paintingMode === 'off'
++  const enabled = forced ? paintingMode === 'on' : strokes + ink + volume > 0
+   function toggle() {
++    if (forced) {
++      onChange({ paintingMode: enabled ? 'off' : 'on' })
++      return
++    }
+     if (enabled) {
+       lastPaint.current.set(material.id, { strokes, ink, volume })
+       onChange({ strokes: 0, ink: 0, volume: 0 })
+@@ -89,7 +94,7 @@ function PaintControls({ material, recipe, onChange }: { material: Material; rec
+     <div className="paint-heading">
+       <h3 id="paint-title"><Paintbrush size={17} />Pintura orgânica</h3>
+       <button className="paint-switch" role="switch" aria-label="Pintura orgânica" aria-checked={enabled} onClick={toggle}
+-        title={enabled ? 'Zerar os três controles de pintura' : 'Restaurar a pintura orgânica'} />
++        title={enabled ? (forced ? 'Desativar a pintura sem zerar os controles' : 'Zerar os três controles de pintura') : 'Restaurar a pintura orgânica'} />
+     </div>
+     <RangeField name="Pinceladas" value={strokes} onChange={strokes => onChange({ strokes })} hint="Pinta gestos largos e acentos finos seguindo a superfície, mesmo sem dithering." />
+     <RangeField name="Traço vivo" value={ink} onChange={ink => onChange({ ink })} hint="Varia a pressão do traço nas bordas e deixa reflexos curtos nas quinas iluminadas." />
+diff --git a/src/types.ts b/src/types.ts
+index aa8b08d..bc41dbe 100644
+--- a/src/types.ts
++++ b/src/types.ts
+@@ -1,10 +1,12 @@
+-import { isPalette, normalizeRecipe, type GrainAxis } from '../pipeline/engine.mjs'
++import { isPalette, normalizeRecipe, type EngineRecipe, type GrainAxis } from '../pipeline/engine.mjs'
+ 
+ export type Page = 'lab' | 'pipeline' | 'library'
+ export type View = 'compare' | 'mosaic' | 'result'
+ export type { GrainAxis }
+ 
+-export interface Recipe {
++type RecipeOptions = Pick<EngineRecipe, 'heightPolarity' | 'unifiedLight' | 'flatBrickFallback' | 'seamlessMode' | 'paintingMode'>
++
++export interface Recipe extends RecipeOptions {
+   profile: string
+   size: number
+   zoom: number
+@@ -28,7 +30,7 @@ export interface Recipe {
+   seamless: boolean
+ }
+ 
+-export interface Material {
++export interface Material extends RecipeOptions {
+   id: string
+   name: string
+   category: string
+@@ -69,7 +71,8 @@ export function getRecipe(m: Material): Recipe {
+ // passes to zero in the same way as the CLI, including boolean Delight from 2.0.
+ export function mergeRecipe(m: Material, stored?: Partial<Record<keyof Recipe, unknown>> | null): Recipe {
+   const source = stored && typeof stored === 'object' ? stored : m
+-  const { zoom, cropX, cropY, delight, calm, grain, grainAxis, grout, ao, brush, strokes, ink, volume, splitAt, seamless } = normalizeRecipe(source)
++  const { zoom, cropX, cropY, delight, calm, grain, grainAxis, grout, ao, brush, strokes, ink, volume, splitAt, seamless,
++    heightPolarity, unifiedLight, flatBrickFallback, seamlessMode, paintingMode } = normalizeRecipe(source)
+   const amount = (key: 'simplify' | 'relief' | 'dither') => {
+     const value = source[key]
+     return typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.min(100, value)) : m[key]
+@@ -79,6 +82,7 @@ export function mergeRecipe(m: Material, stored?: Partial<Record<keyof Recipe, u
+     size: typeof source.size === 'number' && [64, 128, 256, 512].includes(source.size) ? source.size : m.size,
+     zoom, cropX, cropY, delight, calm, simplify: amount('simplify'), grain, grainAxis,
+     relief: amount('relief'), ao, grout, dither: amount('dither'), brush, strokes, ink, volume, splitAt, seamless,
++    heightPolarity, unifiedLight, flatBrickFallback, seamlessMode, paintingMode,
+     palette: [...(isPalette(source.palette) ? source.palette : m.palette)],
+   }
+ }

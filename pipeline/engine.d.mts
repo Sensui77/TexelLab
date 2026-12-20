@@ -1,4 +1,7 @@
 export type GrainAxis = 'auto' | 'x' | 'y' | 'local'
+export type HeightPolarity = 'auto' | 'normal' | 'inverted'
+export type SeamlessMode = 'legacy' | 'periodic'
+export type PaintingMode = 'auto' | 'on' | 'off'
 
 export interface EngineRecipe {
   size: number
@@ -23,6 +26,11 @@ export interface EngineRecipe {
   cropX?: number
   cropY?: number
   seamless?: boolean
+  heightPolarity?: HeightPolarity
+  unifiedLight?: boolean
+  flatBrickFallback?: boolean
+  seamlessMode?: SeamlessMode
+  paintingMode?: PaintingMode
 }
 
 export interface CropOptions { zoom?: number; cropX?: number; cropY?: number }
@@ -33,6 +41,8 @@ interface NormalizedFields {
   strokes: number; ink: number; volume: number
   simplify: number; relief: number; dither: number; delight: number; calm: number; grain: number; grout: number
   brush: number; ao: number; splitAt: number; grainAxis: GrainAxis; zoom: 1 | 2 | 4; cropX: number; cropY: number; seamless: boolean
+  heightPolarity: HeightPolarity | undefined; unifiedLight: boolean; flatBrickFallback: boolean
+  seamlessMode: SeamlessMode; paintingMode: PaintingMode
 }
 
 export function normalizeRecipe<T extends object>(recipe: T): Omit<T, keyof NormalizedFields> & NormalizedFields

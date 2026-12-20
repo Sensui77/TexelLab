@@ -70,13 +70,18 @@ function RangeField({ name, label = name, value, onChange, hint }: { name: strin
     <input type="range" min="0" max="100" value={value} aria-label={name} aria-description={hint} onChange={e => onChange(Number(e.target.value))} style={{ '--fill': `${value}%` } as CSSProperties} /></label>
 }
 
-type Paint = Pick<Recipe, 'strokes' | 'ink' | 'volume'>
+type Paint = Pick<Recipe, 'strokes' | 'ink' | 'volume' | 'paintingMode'>
 
 function PaintControls({ material, recipe, onChange }: { material: Material; recipe: Recipe; onChange: (patch: Partial<Paint>) => void }) {
   const lastPaint = useRef(new Map<string, Paint>())
-  const { strokes, ink, volume } = recipe
-  const enabled = strokes + ink + volume > 0
+  const { strokes, ink, volume, paintingMode } = recipe
+  const forced = paintingMode === 'on' || paintingMode === 'off'
+  const enabled = forced ? paintingMode === 'on' : strokes + ink + volume > 0
   function toggle() {
+    if (forced) {
+      onChange({ paintingMode: enabled ? 'off' : 'on' })
+      return
+    }
     if (enabled) {
       lastPaint.current.set(material.id, { strokes, ink, volume })
       onChange({ strokes: 0, ink: 0, volume: 0 })
@@ -89,7 +94,7 @@ function PaintControls({ material, recipe, onChange }: { material: Material; rec
     <div className="paint-heading">
       <h3 id="paint-title"><Paintbrush size={17} />Pintura orgânica</h3>
       <button className="paint-switch" role="switch" aria-label="Pintura orgânica" aria-checked={enabled} onClick={toggle}
-        title={enabled ? 'Zerar os três controles de pintura' : 'Restaurar a pintura orgânica'} />
+        title={enabled ? (forced ? 'Desativar a pintura sem zerar os controles' : 'Zerar os três controles de pintura') : 'Restaurar a pintura orgânica'} />
     </div>
     <RangeField name="Pinceladas" value={strokes} onChange={strokes => onChange({ strokes })} hint="Pinta gestos largos e acentos finos seguindo a superfície, mesmo sem dithering." />
     <RangeField name="Traço vivo" value={ink} onChange={ink => onChange({ ink })} hint="Varia a pressão do traço nas bordas e deixa reflexos curtos nas quinas iluminadas." />
