@@ -51,6 +51,9 @@ Acrescente os campos desejados ao `recipe.json` exportado. Abra-o em **Ajustes a
 | `delightUniform` | `true` escala `L`, `a` e `b` proporcionalmente em OKLab durante o Delight, preservando a saturação relativa (`C/L`). Ativado por padrão ao importar com **Extrair da foto**. No CLI: `--delight-uniform`. | `false`: escala apenas `L`. |
 | `splitMode` | Em perfis com split (`stone` e `metal`): `"single"` usa rampa única com toda a paleta; `"kmeans2"` agrupa pixels por k-means determinístico (2 centros) no plano de croma `(a, b)` em OKLab e normaliza cada grupo sem `value * 2.7 + 0.15`, recuando para rampa única se separação `< 0.02` ou grupo menor `< 2.5%`. No CLI: `--split-mode`. | `"legacy"`: limiares OKLab fixos. |
 | `minSpan` | `0..1` define a largura tonal mínima antes da normalização: se `P97.5 - P2.5 < minSpan`, expande a faixa para `minSpan` centrada no ponto médio (ex.: `0.11` em novas importações evita amplificar ruído em superfícies quase planas). No CLI: `--min-span`. | `0`: comportamento legado. |
+| `brickToneMode` | `"balanced"` equilibra o tom simplificado da foto com a estrutura do mapa de altura no perfil `brick` não plano, evitando esmagar blocos rasos para tons próximos de zero e mantendo o rejunte legível. `flatBrickFallback` segue valendo quando `P96.5 - P3.5 < 0.04`. No CLI: `--brick-tone-mode`. | `"legacy"` |
+| `oklabPaletteResize` | `true` redimensiona rampas de 8 a 16 cores interpolando e medindo distâncias em OKLab, com clamp seguro em sRGB gamut (sem NaN ou queda de luminância). No CLI: `--oklab-palette-resize`. | `false`: sRGB legado. |
+| `smoothNoise` | `true` aplica o polinômio quintic de Perlin (`6t⁵ − 15t⁴ + 10t³`) no ruído periódico (pressão, deriva, deformação e carvão), removendo vincos da grade sem afetar a detecção de direção em áreas de alto gradiente. No CLI: `--smooth-noise`. | `false`: bilinear legado. |
 
 ## Acabamento da 2.2
 

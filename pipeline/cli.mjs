@@ -63,6 +63,9 @@ node cli.mjs --input photo.jpg [--preset brick|stone|wood|tile|metal|plaster] [-
   --hue-shift 0..100        rotação sutil de matiz em extract (padrão: 50, 0 = literal)
   --split-mode legacy|single|kmeans2  separação de sub-rampas em stone/metal
   --min-span 0..1           faixa mínima antes da normalização (ex.: 0.11; 0 = legado)
+  --brick-tone-mode legacy|balanced   equilíbrio foto/altura no perfil brick
+  --oklab-palette-resize    redimensiona a paleta em OKLab (padrão: sRGB legado)
+  --smooth-noise            usa curva quintic de Perlin no ruído periódico
   --simplify 0..100         tamanho das formas (Kuwahara)
   --calm 0..100             zona morta: achata o que é calmo antes do filtro
   --grain 0..100            alonga a janela no eixo dos veios
@@ -115,6 +118,15 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       if (!['auto', 'x', 'y', 'local'].includes(get('--grain-axis'))) throw Error('Invalid --grain-axis');
       recipe.grainAxis = get('--grain-axis');
     }
+    if (args.includes('--oklab-palette-resize')) recipe.oklabPaletteResize = true;
+    if (args.includes('--no-oklab-palette-resize')) recipe.oklabPaletteResize = false;
+    if (args.includes('--brick-tone-mode')) {
+      const mode = get('--brick-tone-mode');
+      if (!['legacy', 'balanced'].includes(mode)) throw Error('Invalid --brick-tone-mode');
+      recipe.brickToneMode = mode;
+    }
+    if (args.includes('--smooth-noise')) recipe.smoothNoise = true;
+    if (args.includes('--no-smooth-noise')) recipe.smoothNoise = false;
     if (args.includes('--palette')) {
       const colors = get('--palette')?.split(',').map(c => c.trim());
       if (!isPalette(colors) || colors.length < 8) throw Error('Invalid --palette');

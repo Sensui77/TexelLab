@@ -9,7 +9,7 @@ import sharp from 'sharp';
 import { unzipSync } from 'fflate';
 import { createServer, preview } from 'vite';
 import { decodeFile, encodeTile } from '../pipeline/cli.mjs';
-import { normalizeRecipe, resizePalette, stylize } from '../pipeline/engine.mjs';
+import { normalizeRecipe, periodicNoise, resizePalette, stylize } from '../pipeline/engine.mjs';
 import { checkGpl, checkMosaic, checkPng, sha256 } from './check-output.mjs';
 
 const localServer = { host: '127.0.0.1', port: 0, open: false };
@@ -202,18 +202,247 @@ async function checkNewRecipeFeatures() {
     `minSpan 0.11 did not cap contrast gain on nearly flat image (legacy=${sLeg.lo}..${sLeg.hi}, minSpan=${sMin.lo}..${sMin.hi})`);
   pass(`minSpan 0.11 caps contrast on nearly flat surface (${sMin.lo}..${sMin.hi} vs legacy ${sLeg.lo}..${sLeg.hi})`);
 
-  // 4. CLI flags: --palette-mode, --hue-shift, --split-mode, --min-span, --delight-uniform.
+  // 3a. brickToneMode: "balanced" on synthetic irregular sandstone/slate masonry with shallow mortar.
+  const brickPreset = presets.find(p => p.id === 'brick');
+  const mn = 128;
+  const masonryLayout = (x, y) => {
+    const row = Math.floor(y / 32);
+    const shift = (row & 1) * 20;
+    const bx = (x + shift) % mn, by = y % 32;
+    const col = Math.floor(bx / 32);
+    const lx = bx % 32;
+    const isMortar = by < 2 || by >= 30 || lx < 2 || lx >= 30;
+    if (isMortar) return { mortar: true, h: 28, albedo: [82, 74, 66] };
+    // Mix shallow low sandstone slabs (h ~56..68), mid slabs (~125..150), and proud slabs (~215..240).
+    const idx = (row * 4 + col) % 6;
+    const heights = [48, 138, 228, 52, 152, 236];
+    const albedos = [[164, 148, 126], [156, 138, 118], [168, 152, 130], [142, 128, 112], [178, 160, 136], [150, 136, 120]];
+    const ripple = Math.round(6 * Math.sin(x * Math.PI / 8) * Math.cos(y * Math.PI / 8));
+    const [ar, ag, ab] = albedos[idx];
+    return { mortar: false, low: heights[idx] < 80, h: heights[idx] + ripple, albedo: [ar + ripple, ag + ripple, ab + ripple] };
+  };
+  const makeMasonry = (side, fn) => {
+    const w2 = side * 2;
+    const out = new Uint8ClampedArray(w2 * w2 * 4);
+    for (let y = 0; y < w2; y++) for (let x = 0; x < w2; x++) {
+      const c = fn(x / 2, y / 2);
+      out.set(typeof c === 'number' ? [c, c, c, 255] : [...c, 255], (y * w2 + x) * 4);
+    }
+    return out;
+  };
+  const masonryRgb = makeMasonry(mn, (x, y) => masonryLayout(x, y).albedo);
+  const masonryH = makeMasonry(mn, (x, y) => masonryLayout(x, y).h);
+  const brickBase = { ...brickPreset, size: mn, simplify: 15, relief: 0, dither: 0, calm: 0, delight: 0, grout: 0, ao: 0, strokes: 0, ink: 0, volume: 0 };
+  const brickOmit = stylize(masonryRgb, masonryH, brickBase);
+  const brickLeg = stylize(masonryRgb, masonryH, { ...brickBase, brickToneMode: 'legacy' });
+  const brickBal = stylize(masonryRgb, masonryH, { ...brickBase, brickToneMode: 'balanced' });
+  assert.deepEqual(brickOmit.indices, brickLeg.indices, 'Explicit brickToneMode: legacy differed from omitted');
+  const measureMasonry = idxArr => {
+    let lowSum = 0, lowN = 0, lowDark = 0, mortarSum = 0, mortarN = 0, highSum = 0, highN = 0;
+    const faceTones = new Set();
+    for (let y = 0; y < mn; y++) for (let x = 0; x < mn; x++) {
+      const info = masonryLayout(x, y);
+      const t = idxArr[y * mn + x];
+      if (info.mortar) { mortarSum += t; mortarN++; }
+      else {
+        faceTones.add(t);
+        if (info.low) { lowSum += t; lowN++; if (t <= 1) lowDark++; }
+        else { highSum += t; highN++; }
+      }
+    }
+    return {
+      lowMean: lowSum / lowN,
+      lowDarkPct: (lowDark / lowN) * 100,
+      mortarMean: mortarSum / mortarN,
+      highMean: highSum / highN,
+      faceToneCount: faceTones.size,
+    };
+  };
+  const mLeg = measureMasonry(brickLeg.indices), mBal = measureMasonry(brickBal.indices);
+  assert(mBal.lowDarkPct < 5 && mLeg.lowDarkPct > 90,
+    `Expected balanced to rescue shallow blocks from collapsed dark tones <=1 (balanced=${mBal.lowDarkPct.toFixed(1)}%, legacy=${mLeg.lowDarkPct.toFixed(1)}%)`);
+  assert(mBal.lowMean > mLeg.lowMean + 3.0,
+    `Balanced did not lift shallow block luminance vs legacy (bal=${mBal.lowMean.toFixed(2)} vs leg=${mLeg.lowMean.toFixed(2)})`);
+  assert(mBal.mortarMean < mBal.lowMean - 2.0 && mBal.mortarMean < mBal.highMean - 4.0,
+    `Balanced lost readable mortar separation (mortar=${mBal.mortarMean.toFixed(2)}, low=${mBal.lowMean.toFixed(2)}, high=${mBal.highMean.toFixed(2)})`);
+  const flatMap = makeMasonry(mn, () => 128);
+  const brickNoMap = stylize(masonryRgb, null, { ...brickBase, flatBrickFallback: true, brickToneMode: 'balanced' });
+  const brickFlatFallback = stylize(masonryRgb, flatMap, { ...brickBase, flatBrickFallback: true, brickToneMode: 'balanced' });
+  assert.deepEqual(brickFlatFallback.indices, brickNoMap.indices, 'flatBrickFallback failed when brickToneMode is balanced');
+  pass(`brickToneMode balanced rescues shallow masonry faces (low mean ${mBal.lowMean.toFixed(2)} vs legacy ${mLeg.lowMean.toFixed(2)}, dark<=1 ${mBal.lowDarkPct.toFixed(1)}% vs ${mLeg.lowDarkPct.toFixed(1)}%, mortar ${mBal.mortarMean.toFixed(2)})`);
+
+  // 3b. oklabPaletteResize: true (8 -> 12 -> 8) preserves perceptual L progression, chroma and valid sRGB gamut.
+  const vividRamp = ['#2b0b18', '#6e0e2c', '#b81a33', '#ff1f4b', '#00c8ff', '#1ea3e0', '#4d7cb8', '#cbe8ff'];
+  const vividBase = { profile: 'plaster', palette: vividRamp };
+  const srgbDef = resizePalette(vividBase, 12);
+  const srgbOff = resizePalette({ ...vividBase, oklabPaletteResize: false }, 12);
+  assert.deepEqual(srgbDef, srgbOff, 'Explicit oklabPaletteResize: false differed from omitted');
+  const ok12 = resizePalette({ ...vividBase, oklabPaletteResize: true }, 12);
+  const ok8 = resizePalette({ ...vividBase, palette: ok12.palette, oklabPaletteResize: true }, 8);
+  assert.equal(ok12.palette.length, 12);
+  assert.equal(ok8.palette.length, 8);
+  assert.deepEqual([ok12.palette[0], ok12.palette.at(-1), ok8.palette[0], ok8.palette.at(-1)],
+    [vividRamp[0], vividRamp.at(-1), vividRamp[0], vividRamp.at(-1)]);
+  for (const hex of [...ok12.palette, ...ok8.palette]) {
+    assert.match(hex, /^#[0-9a-f]{6}$/i, `Invalid hex from oklabPaletteResize: ${hex}`);
+    const [r, g, b] = hexToRgb(hex);
+    assert(Number.isFinite(r) && Number.isFinite(g) && Number.isFinite(b));
+  }
+  // Compare exact inserted stop between vivid red (#ff1f4b) and bright cyan (#00c8ff):
+  // sRGB sags dramatically darker than even the darker endpoint, while OKLab hits the perceptual midpoint L.
+  const rcBase = ['#100810', '#501020', '#901830', '#ff1f4b', '#00c8ff', '#40a0d0', '#80c8e8', '#e0f4ff'];
+  const rcOk = resizePalette({ profile: 'plaster', palette: rcBase, oklabPaletteResize: true }, 9);
+  const rcSrgb = resizePalette({ profile: 'plaster', palette: rcBase, oklabPaletteResize: false }, 9);
+  const la = rgbToOklab(...hexToRgb('#ff1f4b')), lb = rgbToOklab(...hexToRgb('#00c8ff'));
+  const targetL = 0.5 * (la[0] + lb[0]);
+  const okMid = rgbToOklab(...hexToRgb(rcOk.palette[4]));
+  const srgbMid = rgbToOklab(...hexToRgb(rcSrgb.palette[4]));
+  const mOk = { err: Math.abs(okMid[0] - targetL) }, mSrgb = { err: Math.abs(srgbMid[0] - targetL) };
+  assert(mOk.err < 0.005 && mSrgb.err > 0.08, `OKLab midpoint L error not better than sRGB (ok=${mOk.err.toFixed(4)} vs srgb=${mSrgb.err.toFixed(4)})`);
+  assert(okMid[0] > la[0] && okMid[0] < lb[0], `OKLab midpoint L (${okMid[0].toFixed(4)}) fell outside endpoints (${la[0].toFixed(4)}..${lb[0].toFixed(4)})`);
+  const mono8 = ['#1a1816', '#332f2a', '#4f4840', '#6d6458', '#8d8170', '#afa28c', '#d2c4aa', '#f2e6cb'];
+  const mono12 = resizePalette({ profile: 'plaster', palette: mono8, oklabPaletteResize: true }, 12).palette;
+  const monoLs = mono12.map(hex => rgbToOklab(...hexToRgb(hex))[0]);
+  for (let i = 1; i < monoLs.length; i++) assert(monoLs[i] >= monoLs[i - 1] - 0.002, `OKLab L not monotonic at ${i}: ${monoLs[i - 1].toFixed(3)} -> ${monoLs[i].toFixed(3)}`);
+  const okSplit = resizePalette({ ...stonePreset, oklabPaletteResize: true }, 15);
+  assert.equal(okSplit.splitAt, 7);
+  assert.deepEqual([okSplit.palette[0], okSplit.palette[6], okSplit.palette[7], okSplit.palette[14]],
+    [stonePreset.palette[0], stonePreset.palette[stonePreset.splitAt - 1], stonePreset.palette[stonePreset.splitAt], stonePreset.palette.at(-1)]);
+  pass(`oklabPaletteResize (8->12->8) keeps valid gamut, perceptual L progression (err=${mOk.err.toFixed(4)} vs sRGB ${mSrgb.err.toFixed(4)}), and split boundaries`);
+
+  // 3c. smoothNoise: true is deterministic, strictly periodic, C1/C2-smooth at cell boundaries,
+  //     produces measurable difference vs false, and preserves gradient direction (planks).
+  const nBil = periodicNoise(16, 0x34a9, false);
+  const nQnt = periodicNoise(16, 0x34a9, true);
+  const nQnt2 = periodicNoise(16, 0x34a9, true);
+  const eps = 1e-3;
+  let maxPeriodErr = 0, maxSlopeBil = 0, maxSlopeQnt = 0, maxNoiseDiff = 0;
+  for (let k = 0; k < 16; k++) {
+    for (let j = 0; j < 16; j++) {
+      const fx = k * 0.73 + 0.19, fy = j * 0.61 + 0.37;
+      const v1 = nQnt(fx, fy), v2 = nQnt2(fx, fy);
+      assert.equal(v1, v2, 'smoothNoise was not deterministic');
+      maxPeriodErr = Math.max(maxPeriodErr, Math.abs(v1 - nQnt(fx + 16, fy + 16)), Math.abs(v1 - nQnt(fx - 16, fy - 16)));
+      maxNoiseDiff = Math.max(maxNoiseDiff, Math.abs(v1 - nBil(fx, fy)));
+    }
+    const y = k + 0.5;
+    const bilJump = Math.abs((nBil(1 + eps, y) - nBil(1, y)) - (nBil(1, y) - nBil(1 - eps, y))) / eps;
+    const qntJump = Math.abs((nQnt(1 + eps, y) - nQnt(1, y)) - (nQnt(1, y) - nQnt(1 - eps, y))) / eps;
+    maxSlopeBil = Math.max(maxSlopeBil, bilJump);
+    maxSlopeQnt = Math.max(maxSlopeQnt, qntJump);
+  }
+  assert(maxPeriodErr < 1e-12, `smoothNoise broke periodicity (err=${maxPeriodErr})`);
+  assert(maxNoiseDiff > 0.02, `smoothNoise barely differed from bilinear (maxDiff=${maxNoiseDiff})`);
+  assert(maxSlopeQnt < maxSlopeBil * 0.02, `smoothNoise did not smooth lattice boundary creases (qnt=${maxSlopeQnt.toFixed(4)} vs bil=${maxSlopeBil.toFixed(4)})`);
+  const snBase = { ...brickPreset, size: 128, strokes: 85, ink: 72, volume: 70, dither: 55, brush: 65 };
+  const snLeg = stylize(masonryRgb, masonryH, { ...snBase, smoothNoise: false });
+  const snQnt = stylize(masonryRgb, masonryH, { ...snBase, smoothNoise: true });
+  const snQnt2 = stylize(masonryRgb, masonryH, { ...snBase, smoothNoise: true });
+  assert.deepEqual(snQnt.indices, snQnt2.indices, 'stylize smoothNoise was not deterministic');
+  const snChanged = snQnt.indices.reduce((sum, v, i) => sum + Number(v !== snLeg.indices[i]), 0);
+  assert(snChanged > 50, `smoothNoise produced negligible pixel difference (${snChanged})`);
+  const planks = makeMasonry(128, (x, y) => 128 + 80 * Math.sin(x * Math.PI / 16) + 12 * Math.sin(y * Math.PI / 32));
+  const woodOpts = { ...woodPreset, size: 128, grain: 85, grainAxis: 'y', strokes: 85, ink: 60, volume: 50, dither: 0, smoothNoise: true };
+  const plankIdx = stylize(planks, null, woodOpts).indices;
+  const countFlips = (arr, s, step) => {
+    let c = 0;
+    for (let y = 0; y < s - 1; y++) for (let x = 0; x < s - 1; x++) {
+      const i = y * s + x;
+      if (arr[i] !== arr[i + step]) c++;
+    }
+    return c;
+  };
+  assert(countFlips(plankIdx, 128, 128) < 0.65 * countFlips(plankIdx, 128, 1), 'smoothNoise altered high-gradient direction in planks test');
+  pass(`smoothNoise quintic is deterministic, periodic (err=0), C2-smooth (crease ${maxSlopeQnt.toFixed(4)} vs ${maxSlopeBil.toFixed(4)}), diff=${snChanged} px, planks axis preserved`);
+
+  // 3d. Synthetic smoke + fast benchmark suite (256 px and quick 512 px) with modern profile combined.
+  const orphanStats = (indices, side) => {
+    const tot = side * side, mask = side - 1;
+    const seen = new Uint8Array(tot), q = new Int32Array(tot);
+    let smallPx = 0;
+    for (let start = 0; start < tot; start++) {
+      if (seen[start]) continue;
+      const c = indices[start];
+      let size = 1;
+      seen[start] = 1; q[0] = start;
+      for (let head = 0; head < size; head++) {
+        const i = q[head], x = i & mask, y = (i - x) / side;
+        for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
+          const nb = ((y + dy) & mask) * side + ((x + dx) & mask);
+          if (!seen[nb] && indices[nb] === c) { seen[nb] = 1; q[size++] = nb; }
+        }
+      }
+      if (size <= 4) smallPx += size;
+    }
+    return (smallPx / tot) * 100;
+  };
+  const seamRatio = (pixels, side) => {
+    const pxDiff = (i, j) => Math.abs(pixels[i * 4] - pixels[j * 4]) + Math.abs(pixels[i * 4 + 1] - pixels[j * 4 + 1]) + Math.abs(pixels[i * 4 + 2] - pixels[j * 4 + 2]);
+    let seamSum = 0, intSum = 0, intCnt = 0;
+    for (let k = 0; k < side; k++) {
+      seamSum += pxDiff(k, (side - 1) * side + k) + pxDiff(k * side, k * side + side - 1);
+      intSum += pxDiff(k, side + k) + pxDiff(k * side, k * side + 1);
+      intCnt += 2;
+    }
+    return { seamAvg: seamSum / intCnt, ratio: (seamSum / intCnt) / Math.max(1e-3, intSum / intCnt) };
+  };
+  const makePeriodicBrick = side => {
+    const w2 = side * 2;
+    const rgb = new Uint8ClampedArray(w2 * w2 * 4);
+    const h = new Uint8ClampedArray(w2 * w2 * 4);
+    const courses = 4;
+    const ch = w2 / courses, cw = w2 / 4;
+    for (let y = 0; y < w2; y++) for (let x = 0; x < w2; x++) {
+      const row = Math.floor(y / ch), shift = (row & 1) * (cw * 0.5);
+      const bx = (x + shift) % w2, col = Math.floor(bx / cw);
+      const ly = y % ch, lx = bx % cw;
+      const mortar = ly < ch * 0.08 || ly >= ch * 0.92 || lx < cw * 0.06 || lx >= cw * 0.94;
+      const wave = 8 * Math.sin(x * 2 * Math.PI / w2 * 4) * Math.cos(y * 2 * Math.PI / w2 * 4);
+      const seed = ((row * 7 + col * 13) % 5) / 4;
+      const i = (y * w2 + x) * 4;
+      if (mortar) {
+        rgb.set([76 + wave * 0.4, 70 + wave * 0.4, 62 + wave * 0.4, 255], i);
+        h.set([38, 38, 38, 255], i);
+      } else {
+        const hv = Math.round(70 + seed * 155 + wave);
+        rgb.set([Math.round(138 + seed * 36 + wave), Math.round(112 + seed * 28 + wave), Math.round(92 + seed * 22 + wave), 255], i);
+        h.set([hv, hv, hv, 255], i);
+      }
+    }
+    return { rgb, h };
+  };
+  const modernOpts = {
+    heightPolarity: 'auto', unifiedLight: true, flatBrickFallback: true, seamlessMode: 'periodic',
+    paletteMode: 'extract', delightUniform: true, splitMode: 'kmeans2', minSpan: 0.11,
+    linearDownsample: true, brickToneMode: 'balanced', smoothNoise: true, seamless: true,
+  };
+  for (const side of [256, 512]) {
+    const { rgb, h } = makePeriodicBrick(side);
+    const t0 = performance.now();
+    const out = stylize(rgb, h, { ...brickPreset, ...modernOpts, size: side });
+    const ms = performance.now() - t0;
+    const orphanPct = orphanStats(out.indices, side);
+    const seam = seamRatio(out.pixels, side);
+    assert(out.usedColors >= 2 && out.usedColors <= brickPreset.palette.length);
+    assert(out.indices.every(v => v >= 0 && v < brickPreset.palette.length));
+    assert(seam.ratio < 4.0, `Unexpected seam jump at ${side}px (ratio=${seam.ratio.toFixed(2)})`);
+    console.log(`BENCH modern-brick ${side}px: ${ms.toFixed(1)} ms | ${out.usedColors}/${brickPreset.palette.length} cores | ilhas(1-4px)=${orphanPct.toFixed(2)}% | seam=${seam.seamAvg.toFixed(1)} (ratio=${seam.ratio.toFixed(2)}x)`);
+  }
+  pass('Synthetic smoke & benchmark suite (256px + 512px) passed with modern profile combined');
+
+  // 4. CLI flags: --palette-mode, --hue-shift, --split-mode, --min-span, --delight-uniform, --brick-tone-mode, --oklab-palette-resize, --smooth-noise.
   const dir = await fs.mkdtemp(path.join(tmpdir(), 'texellab-cli-flags-'));
   try {
     const inputPath = path.join(dir, 'blue.png');
     await sharp(Buffer.from(bluePlanks), { raw: { width: w, height: w, channels: 4 } }).png().toFile(inputPath);
     const exec = promisify(execFile);
     const run = (...args) => exec(process.execPath, ['pipeline/cli.mjs', '--input', inputPath, '--preset', 'wood', '--size', String(n), '--out', dir, ...args]);
-    for (const bad of [['--palette-mode', 'bad'], ['--hue-shift', '101'], ['--hue-shift', '-1'], ['--split-mode', 'k3'], ['--min-span', '1.5'], ['--min-span', '-0.1']])
+    for (const bad of [['--palette-mode', 'bad'], ['--hue-shift', '101'], ['--hue-shift', '-1'], ['--split-mode', 'k3'], ['--min-span', '1.5'], ['--min-span', '-0.1'], ['--brick-tone-mode', 'bad']])
       await assert.rejects(run(...bad), /Invalid/);
-    await run('--palette-mode', 'extract', '--hue-shift', '35', '--split-mode', 'kmeans2', '--min-span', '0.11', '--delight', '55', '--delight-uniform');
+    await run('--palette-mode', 'extract', '--hue-shift', '35', '--split-mode', 'kmeans2', '--min-span', '0.11', '--delight', '55', '--delight-uniform', '--brick-tone-mode', 'balanced', '--oklab-palette-resize', '--smooth-noise', '--colors', '12');
     const saved = JSON.parse(await fs.readFile(path.join(dir, 'recipe.json'), 'utf8'));
-    assert.deepEqual([saved.paletteMode, saved.hueShift, saved.splitMode, saved.minSpan, saved.delightUniform], ['extract', 35, 'kmeans2', 0.11, true]);
+    assert.deepEqual([saved.paletteMode, saved.hueShift, saved.splitMode, saved.minSpan, saved.delightUniform, saved.brickToneMode, saved.oklabPaletteResize, saved.smoothNoise, saved.palette.length],
+      ['extract', 35, 'kmeans2', 0.11, true, 'balanced', true, true, 12]);
     const png1 = await fs.readFile(path.join(dir, 'illustrated.png'));
     const gplText = await fs.readFile(path.join(dir, 'palette.gpl'), 'utf8');
     const gplHexes = gplText.trim().split('\n').slice(4).map(line => '#' + line.trim().split(/\s+/).slice(0, 3).map(v => Number(v).toString(16).padStart(2, '0')).join(''));
@@ -221,7 +450,7 @@ async function checkNewRecipeFeatures() {
     assert(avgChannel(checked.pixels, 2) > avgChannel(checked.pixels, 0) + 30, 'CLI --palette-mode extract did not preserve blue');
     await run('--recipe', path.join(dir, 'recipe.json'));
     assert(png1.equals(await fs.readFile(path.join(dir, 'illustrated.png'))), 'CLI --recipe replay did not match extracted PNG');
-    pass('CLI flags (--palette-mode, --hue-shift, --split-mode, --min-span, --delight-uniform) validate, render, export GPL and replay');
+    pass('CLI flags (including --brick-tone-mode, --oklab-palette-resize, --smooth-noise) validate, render, export GPL and replay');
   } finally { await fs.rm(dir, { recursive: true, force: true }); }
 
   // 5. Regression: 18/18 baselines (2.0, 2.1, 2.2) + 6/6 presets (2.6) bit-for-bit identical when new fields are absent.
@@ -244,7 +473,7 @@ async function checkNewRecipeFeatures() {
     const out = stylize(rgb, height, preset);
     assert.equal(sha256(out.pixels), baseline26.pixels[preset.id], `Preset 2.6 ${preset.id} RGBA regressed`);
     assert.equal(sha256(await encodeTile(out.pixels, preset)), baseline26.png[preset.id], `Preset 2.6 ${preset.id} PNG regressed`);
-    const explicit = stylize(rgb, height, { ...preset, paletteMode: 'profile', delightUniform: false, splitMode: 'legacy', minSpan: 0 });
+    const explicit = stylize(rgb, height, { ...preset, paletteMode: 'profile', delightUniform: false, splitMode: 'legacy', minSpan: 0, brickToneMode: 'legacy', oklabPaletteResize: false, smoothNoise: false });
     assert.deepEqual(explicit.indices, out.indices, `Preset 2.6 ${preset.id} changed with explicit defaults`);
   }
   pass('Regression: 18/18 baselines (2.0/2.1/2.2) and 6/6 presets (2.6) are bit-for-bit identical');

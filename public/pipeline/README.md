@@ -30,6 +30,9 @@ O mapa de altura é opcional e deve estar alinhado ao albedo. Sem ele, o relevo 
 | `hueShift` | `--hue-shift` | 0..100 | Controla o hue shift sutil em `"extract"` (padrão 50; 0 = croma literal), atenuando rotação e ganho em cinzas quase neutros. |
 | `splitMode` | `--split-mode` | legacy/single/kmeans2 | Em `stone`/`metal`: `"legacy"` usa limiares fixos; `"single"` usa rampa única; `"kmeans2"` separa 2 centros determinísticos em `(a, b)` OKLab com recuo automático para rampa única se separação `< 0.02` ou grupo menor `< 2.5%`. |
 | `minSpan` | `--min-span` | 0..1 | Faixa mínima antes de normalizar `P97.5 - P2.5` (ex.: `0.11`; `0` = legado). |
+| `brickToneMode` | `--brick-tone-mode` | legacy/balanced | Em `brick` com altura não plana, `"balanced"` equilibra o tom simplificado da foto com a estrutura do mapa de altura, evitando esmagar faces rasas para tons próximos de zero. |
+| `oklabPaletteResize` | `--oklab-palette-resize` | sim/não | Quando ativo, redimensiona a rampa (8..16) interpolando e medindo distâncias em OKLab com clamp seguro em sRGB gamut. Ausente ou `false` mantém sRGB legado. |
+| `smoothNoise` | `--smooth-noise` | sim/não | Aplica o polinômio quintic de Perlin (`6t⁵ − 15t⁴ + 10t³`) no ruído periódico de pressão, deriva, deformação e carvão. |
 | `linearDownsample` | `--linear-downsample` | sim/não | Reduz cor e altura por média de área em luz linear, convertendo de volta a sRGB para o motor. Ausente ou `false` mantém a redução legada. |
 | `calm` | `--calm` | 0..100 | Zona morta: limiar de 0 a 0,10 em OKLab abaixo do qual a superfície é achatada. |
 | `simplify` | `--simplify` | 0..100 | Raio do Kuwahara. |
@@ -64,6 +67,9 @@ Acrescente estes campos a uma receita existente e abra o arquivo na interface ou
 | `delightUniform` | `false` | Em `true`, escala `L`, `a` e `b` proporcionalmente em OKLab no Delight, preservando a saturação relativa (`C/L`). |
 | `splitMode` | `"legacy"` | Em `stone` e `metal`, `"single"` usa rampa única com toda a paleta; `"kmeans2"` agrupa em 2 centros determinísticos em `(a, b)` OKLab e normaliza cada grupo sem `value * 2.7 + 0.15`, recuando para rampa única se separação `< 0.02` ou grupo menor `< 2.5%`. |
 | `minSpan` | `0` | Quando `> 0` (ex.: `0.11`), se `P97.5 - P2.5 < minSpan`, expande a faixa para `minSpan` centrada no ponto médio antes de normalizar. |
+| `brickToneMode` | `"legacy"` | Em `"balanced"`, quando `profile === "brick"` e o mapa de altura não é plano (`hspan >= 0.04`), combina a foto simplificada com o relevo local para preservar faces rasas e manter o rejunte legível. `flatBrickFallback` continua ativo para mapas planos. |
+| `oklabPaletteResize` | `false` | Em `true`, insere/remove degraus da paleta em OKLab (distância euclidiana e média linear em `L, a, b`) com clamp radial de croma seguro em sRGB gamut. |
+| `smoothNoise` | `false` | Em `true`, usa interpolação quintic de Perlin no ruído de valor periódico mantendo a mesma semente, periodicidade e determinismo, sem alterar a detecção de direção por tensor de estrutura. |
 
 ## Etapas
 

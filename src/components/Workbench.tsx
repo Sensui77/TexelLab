@@ -1,7 +1,7 @@
 import { useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react'
 import { ArrowLeftRight, Check, ChevronDown, ChevronLeft, ChevronRight, Columns2, Download, Expand, FileImage, FileJson, Grid3X3, Image as ImageIcon, LoaderCircle, LocateFixed, MoveHorizontal, MoveVertical, Paintbrush, RotateCcw, Scan, Settings2, SlidersHorizontal, Spline } from 'lucide-react'
 import { resizePalette } from '../../pipeline/engine.mjs'
-import type { GrainAxis, Material, PaletteMode, Recipe, SplitMode, View } from '../types'
+import type { BrickToneMode, GrainAxis, Material, PaletteMode, Recipe, SplitMode, View } from '../types'
 import { presets, references } from '../data/materials'
 import { openRecipe } from '../lib/files'
 import './workbench.css'
@@ -226,6 +226,13 @@ export function Inspector({ material, recipe, displayPalette, busy, onChange, on
           <RangeField name="Brush Carvão" value={recipe.brush} onChange={brush => set({ brush })} hint="Substitui a trama Bayer por cerdas secas ao longo das bordas. A largura da faixa depende do Dithering." />
           {recipe.dither === 0 && recipe.brush > 0 && <p className="brush-hint">Aumente o Dithering para ver o carvão. As pinceladas funcionam sem ele.</p>}
           <RangeField name="Rejunte" value={recipe.grout} onChange={grout => set({ grout })} hint="Limpa os pixels intermediários das bordas e traça uma linha contínua de 1 px nos vales estreitos." />
+          {recipe.profile === 'brick' && <label className="field-stack span-full"><span>Tom do tijolo</span><span className="select-wrap"><select aria-label="Modo de tom do tijolo" value={recipe.brickToneMode ?? 'legacy'}
+            onChange={e => set({ brickToneMode: e.target.value as BrickToneMode })}>
+            <option value="legacy">Legado (mapa de altura)</option>
+            <option value="balanced">Equilibrado (foto + altura)</option>
+          </select><ChevronDown size={12} /></span></label>}
+          <label className="check-field" title="Aplica o polinômio quintic de Perlin no ruído periódico, eliminando vincos da grade em pressão, deriva e deformação.">
+            <input type="checkbox" checked={recipe.smoothNoise === true} onChange={e => set({ smoothNoise: e.target.checked })} /><span>Ruído suave (quintic)</span></label>
           <label className="check-field" title="Aproxima as bordas opostas em uma faixa de 6%. Útil quando o recorte não repete sozinho; confira no mosaico.">
             <input type="checkbox" checked={recipe.seamless} onChange={e => set({ seamless: e.target.checked })} /><span>Costurar bordas</span></label>
         </div>
@@ -255,6 +262,8 @@ export function Inspector({ material, recipe, displayPalette, busy, onChange, on
             <input type="range" min="0" max="30" value={Math.round(minSpanValue * 100)} aria-label="Limite de contraste"
               onChange={e => set({ minSpan: Number(e.target.value) / 100 })} style={{ '--fill': `${(minSpanValue / 0.3) * 100}%` } as CSSProperties} />
           </label>
+          <label className="check-field" title="Ao mudar a quantidade de cores (8–16), mede distância e interpola degraus em OKLab com clamp seguro em sRGB gamut.">
+            <input type="checkbox" checked={recipe.oklabPaletteResize === true} onChange={e => set({ oklabPaletteResize: e.target.checked })} /><span>Redimensionar paleta em OKLab</span></label>
         </div>
         <RecipeInput key={material.id} material={material} onApply={next => { onChange(next); notify('Receita aplicada ao material.') }} />
       </details>

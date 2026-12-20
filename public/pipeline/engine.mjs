@@ -21,6 +21,7 @@ export function normalizeRecipe(recipe) {
     : (typeof recipe.hueShift === 'number' && Number.isFinite(recipe.hueShift) ? clamp(recipe.hueShift, 0, 100) : undefined);
   const splitMode = ['legacy', 'single', 'kmeans2'].includes(recipe.splitMode) ? recipe.splitMode : 'legacy';
   const minSpan = typeof recipe.minSpan === 'number' && Number.isFinite(recipe.minSpan) ? clamp(recipe.minSpan, 0, 1) : 0;
+  const brickToneMode = recipe.brickToneMode === 'balanced' ? 'balanced' : 'legacy';
   return {
     ...recipe,
     simplify: recipe.simplify ?? 72, relief: recipe.relief ?? 48, dither: recipe.dither ?? 18,
@@ -43,6 +44,9 @@ export function normalizeRecipe(recipe) {
     delightUniform: recipe.delightUniform === true,
     splitMode,
     minSpan,
+    brickToneMode,
+    oklabPaletteResize: recipe.oklabPaletteResize === true,
+    smoothNoise: recipe.smoothNoise === true,
   };
 }
 
@@ -54,13 +58,27 @@ export function isPalette(colors) {
 
 const rgb = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
 
+function rgbToOklab(rByte, gByte, bByte) {
+  const r = linear[Math.round(clamp(rByte, 0, 255))];
+  const g = linear[Math.round(clamp(gByte, 0, 255))];
+  const b = linear[Math.round(clamp(bByte, 0, 255))];
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+  return [
+    0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
+    1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
+    0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
+  ];
+}
+
 // Insert into the largest gap; when shrinking, drop the least distinct interior stop.
 // Never interpolate across the stone/moss or metal/rust boundary.
 export function resizePalette(recipe, count) {
-  const { palette, profile, splitAt } = normalizeRecipe(recipe);
+  const { palette, profile, splitAt, oklabPaletteResize } = normalizeRecipe(recipe);
   if (!isPalette(palette) || !Number.isInteger(count) || count < 8 || count > 16) throw Error('Invalid palette size');
   const distance = (a, b) => (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2;
-  function resize(stops, size) {
+  function resizeSrgb(stops, size) {
     const colors = stops.map(rgb);
     while (colors.length < size) {
       let gap = -1, at = 1;
@@ -80,6 +98,37 @@ export function resizePalette(recipe, count) {
     }
     return colors.map(c => '#' + c.map(v => v.toString(16).padStart(2, '0')).join(''));
   }
+  function resizeOklab(stops, size) {
+    const entries = stops.map(hex => {
+      const [r, g, b] = rgb(hex);
+      return { hex, lab: rgbToOklab(r, g, b) };
+    });
+    while (entries.length < size) {
+      let gap = -1, at = 1;
+      for (let i = 1; i < entries.length; i++) {
+        const d = distance(entries[i - 1].lab, entries[i].lab);
+        if (d > gap) { gap = d; at = i; }
+      }
+      const prev = entries[at - 1].lab, next = entries[at].lab;
+      const hex = oklabToHex(
+        0.5 * (prev[0] + next[0]),
+        0.5 * (prev[1] + next[1]),
+        0.5 * (prev[2] + next[2]),
+      );
+      const [r, g, b] = rgb(hex);
+      entries.splice(at, 0, { hex, lab: rgbToOklab(r, g, b) });
+    }
+    while (entries.length > size) {
+      let loss = Infinity, at = 1;
+      for (let i = 1; i < entries.length - 1; i++) {
+        const d = distance(entries[i - 1].lab, entries[i].lab) + distance(entries[i].lab, entries[i + 1].lab);
+        if (d < loss) { loss = d; at = i; }
+      }
+      entries.splice(at, 1);
+    }
+    return entries.map(e => e.hex);
+  }
+  const resize = oklabPaletteResize ? resizeOklab : resizeSrgb;
   if (!splitRamp(profile)) return { palette: resize(palette, count), splitAt: 0 };
   const old = splitAt || Math.floor(palette.length / 2), next = Math.floor(count / 2);
   return { palette: [...resize(palette.slice(0, old), next), ...resize(palette.slice(old), count - next)], splitAt: next };
@@ -124,18 +173,20 @@ function linearToSrgbByte(x) {
 
 // Gamut-preserving OKLab -> sRGB hex conversion: scales chroma radially at fixed L and hue.
 function oklabToHex(L, a, b) {
-  const lc = clamp(L, 0, 1);
+  const lc = Number.isFinite(L) ? clamp(L, 0, 1) : 0;
+  const ac = Number.isFinite(a) ? a : 0;
+  const bc = Number.isFinite(b) ? b : 0;
   const inGamut = c => c[0] >= 0 && c[0] <= 1 && c[1] >= 0 && c[1] <= 1 && c[2] >= 0 && c[2] <= 1;
-  let rgbLin = oklabToLinearRgb(lc, a, b);
+  let rgbLin = oklabToLinearRgb(lc, ac, bc);
   if (!inGamut(rgbLin)) {
     let lo = 0, hi = 1;
     for (let k = 0; k < 14; k++) {
       const mid = 0.5 * (lo + hi);
-      const cand = oklabToLinearRgb(lc, a * mid, b * mid);
+      const cand = oklabToLinearRgb(lc, ac * mid, bc * mid);
       if (inGamut(cand)) { lo = mid; rgbLin = cand; }
       else hi = mid;
     }
-    rgbLin = oklabToLinearRgb(lc, a * lo, b * lo);
+    rgbLin = oklabToLinearRgb(lc, ac * lo, bc * lo);
   }
   return '#' + rgbLin.map(v => linearToSrgbByte(v).toString(16).padStart(2, '0')).join('');
 }
@@ -437,8 +488,10 @@ function localKuwahara(planes, n, radius, strength, fidelity, flow) {
   return out;
 }
 
+const quintic = t => t * t * t * (t * (t * 6 - 15) + 10);
+
 // Wrap the lattice, not a rotated coordinate system. All tile sizes are powers of two.
-function periodicNoise(n, seed) {
+export function periodicNoise(n, seed, smooth = false) {
   const mask = n - 1, grid = new Float32Array(n * n);
   for (let i = 0; i < grid.length; i++) {
     let h = i ^ seed;
@@ -447,15 +500,17 @@ function periodicNoise(n, seed) {
     grid[i] = ((h ^ (h >>> 16)) >>> 0) / 4294967296 - 0.5;
   }
   return (x, y) => {
-    const ix = Math.floor(x), iy = Math.floor(y), fx = x - ix, fy = y - iy;
+    const ix = Math.floor(x), iy = Math.floor(y);
+    let fx = x - ix, fy = y - iy;
+    if (smooth) { fx = quintic(fx); fy = quintic(fy); }
     const x0 = ix & mask, x1 = (ix + 1) & mask, y0 = (iy & mask) * n, y1 = ((iy + 1) & mask) * n;
     return (grid[y0 + x0] * (1 - fx) + grid[y0 + x1] * fx) * (1 - fy) +
            (grid[y1 + x0] * (1 - fx) + grid[y1 + x1] * fx) * fy;
   };
 }
 
-function charcoalMask(n, flow, painting = false) {
-  const hairs = periodicNoise(n, 0x2d89), tufts = periodicNoise(n / 2, 0x7c15);
+function charcoalMask(n, flow, painting = false, smoothNoise = false) {
+  const hairs = periodicNoise(n, 0x2d89, smoothNoise), tufts = periodicNoise(n / 2, 0x7c15, smoothNoise);
   const radius = Math.max(3, Math.round(n / 48)), scale = 1 / Math.sqrt(2 * radius + 1);
   const tooth = painting ? 0.08 : 0.24;
   return (x, y, i) => {
@@ -746,7 +801,7 @@ function isInvertedElevation(height, n, lightAt) {
 
 // Paint on the continuous tone of each sub-ramp. Keep a separate, unpainted guide:
 // neither dither nor a brush mark should be detected as a new block or contour.
-function paintGuide(L, height, mapped, profile, lo, span, hlo, hspan, n, resolvedHeight) {
+function paintGuide(L, height, mapped, profile, lo, span, hlo, hspan, n, resolvedHeight, brickToneMode = 'legacy') {
   // Sparse joints may be outside both percentiles. A constant channel has no structure.
   function normalize(p, low, width) {
     if (width < 0.001) {
@@ -760,10 +815,10 @@ function paintGuide(L, height, mapped, profile, lo, span, hlo, hspan, n, resolve
   const flatHeight = mapped && hspan < 0.04;
   const depth = mapped && !flatHeight && normalize(height, hlo, hspan);
   if (!depth) return light || new Float32Array(L.length);
-  if (!light || profile === 'brick' || profile === 'wood' || profile === 'tile') return depth;
+  if (!light || (profile === 'brick' && brickToneMode !== 'balanced') || profile === 'wood' || profile === 'tile') return depth;
 
   const inverted = !resolvedHeight && isInvertedElevation(depth, n, profile === 'stone' ? i => light[i] : null);
-  const weight = profile === 'stone' ? 0.65 : 0.32;
+  const weight = profile === 'stone' ? 0.65 : profile === 'brick' ? 0.45 : 0.32;
   for (let i = 0; i < L.length; i++) depth[i] = (1 - weight) * light[i] + weight * (inverted ? 1 - depth[i] : depth[i]);
   return depth;
 }
@@ -1036,7 +1091,7 @@ function shadeBlocks(surface, strength, profile, hasElevation, hspan) {
 // Each mark has one pigment pickup, a pair of curved half-paths and a tapered
 // footprint. Lay down the broad masses in calm areas first, then shorter, drier
 // accents concentrated near edges and high tangent curvature.
-function paintStrokes({ n, guide, band, groups, tops, joints, accent }, source, planes, flow, strength, axis, grain, profile) {
+function paintStrokes({ n, guide, band, groups, tops, joints, accent }, source, planes, flow, strength, axis, grain, profile, smoothNoise = false) {
   const total = band.length, mask = n - 1, scale = Math.max(0.56, n / 256);
   const fiber = axis ? grain / 100 : 0, wood = profile === 'wood';
   const at = (x, y) => (y & mask) * n + (x & mask);
@@ -1068,7 +1123,7 @@ function paintStrokes({ n, guide, band, groups, tops, joints, accent }, source, 
 
   const coverage = new Float32Array(total), pigment = new Float32Array(total);
   const touched = new Int32Array(total);
-  const drift = periodicNoise(8, 0x578d);
+  const drift = periodicNoise(8, 0x578d, smoothNoise);
   let seed = 0x2c9277b5;
   const random = () => {
     seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5;
@@ -1149,11 +1204,11 @@ function paintStrokes({ n, guide, band, groups, tops, joints, accent }, source, 
 
 // Short boundary overpainting across split sub-ramps: tapered moss tufts creeping 2-4 px over
 // lower stone edges/crevices, and crisp 1-3 px flow-following transition flakes on rusted metal.
-function overpaintBoundaries({ n, guide, band, groups, tops, joints, blocks, blockSizes }, base, flow, strength, profile, levels) {
+function overpaintBoundaries({ n, guide, band, groups, tops, joints, blocks, blockSizes }, base, flow, strength, profile, levels, smoothNoise = false) {
   const total = band.length, mask = n - 1, scale = Math.max(0.56, n / 256);
   const at = (x, y) => (y & mask) * n + (x & mask);
   const origGroups = groups.slice(), origBand = band.slice();
-  const clump = periodicNoise(Math.min(n / 4, 32), 0x6f2d);
+  const clump = periodicNoise(Math.min(n / 4, 32), 0x6f2d, smoothNoise);
   let seed = 0x51a7c3d9;
   const random = () => {
     seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5;
@@ -1333,12 +1388,12 @@ function castShadows({ n, band, groups, tops, joints }, pureHeight, strength) {
 
 // Trace only local maxima across a real edge. Pressure varies more slowly than
 // the tip's sideways wobble; shadow contours and broken lit lips are asymmetric.
-function drawInk({ n, guide, band, groups, tops, joints, blocks, accent }, base, strength, profile) {
+function drawInk({ n, guide, band, groups, tops, joints, blocks, accent }, base, strength, profile, smoothNoise = false) {
   const total = band.length, mask = n - 1, scale = Math.max(0.7, n / 256), radius = Math.ceil(2 * scale);
   const at = (x, y) => (y & mask) * n + (x & mask);
   const steps = Math.min(n / 2, 64), warpFreq = Math.min(n / 4, 16);
-  const pressure = periodicNoise(16, 0x34a9), wobble = periodicNoise(steps, 0x457a);
-  const warpX = periodicNoise(warpFreq, 0x6a31), warpY = periodicNoise(warpFreq, 0x9b53);
+  const pressure = periodicNoise(16, 0x34a9, smoothNoise), wobble = periodicNoise(steps, 0x457a, smoothNoise);
+  const warpX = periodicNoise(warpFreq, 0x6a31, smoothNoise), warpY = periodicNoise(warpFreq, 0x9b53, smoothNoise);
   const warpAmp = 1.05 * scale;
   const normBase = new Float32Array(total);
   for (let i = 0; i < total; i++) normBase[i] = clamp(base[i] / tops[groups[i]]);
@@ -1650,12 +1705,13 @@ function clusterCharcoalDither(clean, preDither, inDither, band, groups, tops, j
 
   if (bMix >= 0.3) {
     const dith1 = clean.slice();
+    const counts = new Uint8Array(16);
     for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
       const i = y * n + x;
       if (!inDither[i] || joints?.[i] === 2) continue;
       const c = dith1[i], g = groups[i], loIdx = g, hiIdx = g + tops[g];
       let same = 0, adj = -1, adjCount = 0;
-      const counts = new Uint8Array(16);
+      counts.fill(0);
       for (let oy = -1; oy <= 1; oy++) for (let ox = -1; ox <= 1; ox++) {
         if (!ox && !oy) continue;
         const q = at(x + ox, y + oy), cq = dith1[q];
@@ -1674,7 +1730,7 @@ export function stylize(rgba, heightRgba, input) {
   const recipe = normalizeRecipe(input);
   const { size: n, profile, palette, simplify, relief, dither, delight, calm, grain, grout, brush, ao, seamless } = recipe;
   const { heightPolarity, unifiedLight, flatBrickFallback, seamlessMode, paintingMode,
-    paletteMode, hueShift, delightUniform, splitMode, minSpan } = recipe;
+    paletteMode, hueShift, delightUniform, splitMode, minSpan, brickToneMode, smoothNoise } = recipe;
   if (![64, 128, 256, 512].includes(n) || rgba.length !== n * n * 16) throw Error('Invalid input dimensions');
   if (heightRgba && heightRgba.length !== rgba.length) throw Error('Invalid height dimensions');
   if (!isPalette(palette)) throw Error('Invalid palette');
@@ -1761,7 +1817,7 @@ export function stylize(rgba, heightRgba, input) {
     for (let i = 0; i < total; i++) height[i] = 1 - height[i];
     [hlo, hspan] = range(height, 0.035, 0.965);
   }
-  const guide = painting ? paintGuide(L, height, mapped, profile, lo, span, hlo, hspan, n, resolvedHeight) : null;
+  const guide = painting ? paintGuide(L, height, mapped, profile, lo, span, hlo, hspan, n, resolvedHeight, brickToneMode) : null;
   const shadow = ao > 0 ? ambientOcclusion(height, n, hspan) : null;
   for (let i = 0; i < total; i++) height[i] = clamp((height[i] - hlo) / hspan);
   const pureHeight = painting && mapped && hspan >= 0.04 && recipe.volume > 0
@@ -1801,8 +1857,13 @@ export function stylize(rgba, heightRgba, input) {
     const edge = Math.abs(dx) + Math.abs(dy);
     let t = 0.08 + value * 0.82;
     if (profile === 'brick' && mapped) {
-      const face = clamp((h - 0.13) / 0.26);
-      t = 0.055 + face * (0.24 + 0.39 * value + 0.18 * h);
+      if (brickToneMode === 'balanced' && hspan >= 0.04) {
+        const mortarDrop = clamp((macro[i] - h) / 0.18) * (1 - smoothstep(0.28, 0.58, h));
+        t = (0.08 + 0.62 * value + 0.20 * h) * (1 - 0.42 * mortarDrop);
+      } else {
+        const face = clamp((h - 0.13) / 0.26);
+        t = 0.055 + face * (0.24 + 0.39 * value + 0.18 * h);
+      }
     } else if (profile === 'stone') {
       if (splitMode === 'legacy') {
         groups[i] = (B[i] > 0.038 && A[i] < 0.005 && value < 0.52) ? levels : 0;
@@ -1861,11 +1922,11 @@ export function stylize(rgba, heightRgba, input) {
     if (recipe.volume > 0) shadeBlocks(surface, recipe.volume / 100, profile, mapped, hspan);
     const base = recipe.strokes > 0 || (recipe.ink > 0 && Boolean(pureHeight)) ? band.slice() : band;
     if (recipe.strokes > 0) {
-      paintStrokes(surface, base, planes, flow, recipe.strokes / 100, axis, grain, profile);
-      if (split) overpaintBoundaries(surface, base, flow, recipe.strokes / 100, profile, levels);
+      paintStrokes(surface, base, planes, flow, recipe.strokes / 100, axis, grain, profile, smoothNoise);
+      if (split) overpaintBoundaries(surface, base, flow, recipe.strokes / 100, profile, levels, smoothNoise);
     }
     if (recipe.volume > 0 && pureHeight) castShadows(surface, pureHeight, recipe.volume / 100);
-    if (recipe.ink > 0) drawInk(surface, base, recipe.ink / 100, profile);
+    if (recipe.ink > 0) drawInk(surface, base, recipe.ink / 100, profile, smoothNoise);
     if (joints && profile !== 'stone' && profile !== 'metal' && profile !== 'wood') thinJointCorners(surface);
     for (let i = 0; i < total; i++) {
       band[i] = clamp(band[i], 0, tops[groups[i]]);
@@ -1874,9 +1935,12 @@ export function stylize(rgba, heightRgba, input) {
   }
   // Clean isolated clusters before dithering, never erase the intentional hatch.
   const clean = indices.slice();
-  const bristles = charcoal ? charcoalMask(n, flow, painting) : null;
+  const bristles = charcoal ? charcoalMask(n, flow, painting, smoothNoise) : null;
+  const counts = new Uint8Array(palette.length);
+  const face = new Uint8Array(palette.length);
   for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
-    const i = y * n + x, counts = new Uint8Array(palette.length);
+    const i = y * n + x;
+    counts.fill(0);
     for (let j = -1; j <= 1; j++) for (let k = -1; k <= 1; k++) if (j || k)
       counts[indices[((y + j + n) % n) * n + (x + k + n) % n]]++;
     if (counts[indices[i]] <= 1 && joints?.[i] !== 2) {
@@ -1886,7 +1950,7 @@ export function stylize(rgba, heightRgba, input) {
         if (counts[winner] >= 4) clean[i] = winner;
       } else {
         // Count non-joint neighbors in the same sub-ramp so a 1px grout/ink line never bleeds onto a face.
-        const face = new Uint8Array(palette.length);
+        face.fill(0);
         const loIdx = groups[i], hiIdx = loIdx + tops[loIdx];
         for (let j = -1; j <= 1; j++) for (let k = -1; k <= 1; k++) if (j || k) {
           const q = ((y + j + n) % n) * n + (x + k + n) % n;
@@ -1922,7 +1986,7 @@ export function stylize(rgba, heightRgba, input) {
       const i = y * n + x;
       if (joints?.[i] === 2) continue;
       let same = 0;
-      const face = new Uint8Array(palette.length);
+      face.fill(0);
       const loIdx = groups[i], hiIdx = loIdx + tops[loIdx];
       for (let j = -1; j <= 1; j++) for (let k = -1; k <= 1; k++) if (j || k) {
         const q = ((y + j + n) % n) * n + (x + k + n) % n;

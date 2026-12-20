@@ -4,6 +4,7 @@ export type SeamlessMode = 'legacy' | 'periodic'
 export type PaintingMode = 'auto' | 'on' | 'off'
 export type PaletteMode = 'profile' | 'extract'
 export type SplitMode = 'legacy' | 'single' | 'kmeans2'
+export type BrickToneMode = 'legacy' | 'balanced'
 
 export interface EngineRecipe {
   size: number
@@ -39,6 +40,9 @@ export interface EngineRecipe {
   delightUniform?: boolean
   splitMode?: SplitMode
   minSpan?: number
+  brickToneMode?: BrickToneMode
+  oklabPaletteResize?: boolean
+  smoothNoise?: boolean
 }
 
 export interface CropOptions { zoom?: number; cropX?: number; cropY?: number }
@@ -53,11 +57,13 @@ interface NormalizedFields {
   seamlessMode: SeamlessMode; paintingMode: PaintingMode
   paletteMode: PaletteMode; hueShift: number | undefined; delightUniform: boolean
   splitMode: SplitMode; minSpan: number
+  brickToneMode: BrickToneMode; oklabPaletteResize: boolean; smoothNoise: boolean
 }
 
 export function normalizeRecipe<T extends object>(recipe: T): Omit<T, keyof NormalizedFields> & NormalizedFields
 export function isPalette(colors: unknown): colors is string[]
-export function resizePalette(recipe: Pick<EngineRecipe, 'palette' | 'profile' | 'splitAt'>, count: number): { palette: string[]; splitAt: number }
+export function resizePalette(recipe: Pick<EngineRecipe, 'palette' | 'profile' | 'splitAt' | 'oklabPaletteResize'>, count: number): { palette: string[]; splitAt: number }
+export function periodicNoise(n: number, seed: number, smooth?: boolean): (x: number, y: number) => number
 
 export function cropRect(width: number, height: number, recipe?: CropOptions): { left: number; top: number; side: number }
 
