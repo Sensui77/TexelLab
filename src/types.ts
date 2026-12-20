@@ -1,10 +1,10 @@
-import { isPalette, normalizeRecipe, type EngineRecipe, type GrainAxis } from '../pipeline/engine.mjs'
+import { isPalette, normalizeRecipe, type EngineRecipe, type GrainAxis, type PaletteMode, type SplitMode } from '../pipeline/engine.mjs'
 
 export type Page = 'lab' | 'pipeline' | 'library'
 export type View = 'compare' | 'mosaic' | 'result'
-export type { GrainAxis }
+export type { GrainAxis, PaletteMode, SplitMode }
 
-type RecipeOptions = Pick<EngineRecipe, 'heightPolarity' | 'unifiedLight' | 'flatBrickFallback' | 'seamlessMode' | 'paintingMode' | 'linearDownsample'>
+type RecipeOptions = Pick<EngineRecipe, 'heightPolarity' | 'unifiedLight' | 'flatBrickFallback' | 'seamlessMode' | 'paintingMode' | 'linearDownsample' | 'paletteMode' | 'hueShift' | 'delightUniform' | 'splitMode' | 'minSpan'>
 
 export interface Recipe extends RecipeOptions {
   profile: string
@@ -59,6 +59,7 @@ export interface Material extends RecipeOptions {
   heightMap: string | null
   result: string
   usedColors: number
+  extractedPalette?: string[]
   custom?: boolean
   source: { name: string; source: string; url: string; authors: string[]; license: string; color_url?: string }
 }
@@ -72,7 +73,8 @@ export function getRecipe(m: Material): Recipe {
 export function mergeRecipe(m: Material, stored?: Partial<Record<keyof Recipe, unknown>> | null): Recipe {
   const source = stored && typeof stored === 'object' ? stored : m
   const { zoom, cropX, cropY, delight, calm, grain, grainAxis, grout, ao, brush, strokes, ink, volume, splitAt, seamless,
-    heightPolarity, unifiedLight, flatBrickFallback, seamlessMode, paintingMode } = normalizeRecipe(source)
+    heightPolarity, unifiedLight, flatBrickFallback, seamlessMode, paintingMode,
+    paletteMode, hueShift, delightUniform, splitMode, minSpan } = normalizeRecipe(source)
   const amount = (key: 'simplify' | 'relief' | 'dither') => {
     const value = source[key]
     return typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.min(100, value)) : m[key]
@@ -83,6 +85,7 @@ export function mergeRecipe(m: Material, stored?: Partial<Record<keyof Recipe, u
     zoom, cropX, cropY, delight, calm, simplify: amount('simplify'), grain, grainAxis,
     relief: amount('relief'), ao, grout, dither: amount('dither'), brush, strokes, ink, volume, splitAt, seamless,
     heightPolarity, unifiedLight, flatBrickFallback, seamlessMode, paintingMode,
+    paletteMode, hueShift, delightUniform, splitMode, minSpan,
     linearDownsample: source.linearDownsample === true,
     palette: [...(isPalette(source.palette) ? source.palette : m.palette)],
   }

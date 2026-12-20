@@ -51,9 +51,9 @@ export async function makePreview(url: string, n: number, tile: boolean) {
   return new Promise<Blob>((resolve, reject) => canvas.toBlob(b => b ? resolve(b) : reject(Error('Falha ao exportar.')), 'image/png'))
 }
 
-export async function exportMaterial(kind: string, material: Material, recipe: Recipe, url: string) {
+export async function exportMaterial(kind: string, material: Material, recipe: Recipe, url: string, activePalette = recipe.palette) {
   const name = material.name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-')
-  if (kind === 'gpl') return saveBlob(new Blob([paletteText(recipe.palette, material.name)], { type: 'text/plain' }), name + '.gpl')
+  if (kind === 'gpl') return saveBlob(new Blob([paletteText(activePalette, material.name)], { type: 'text/plain' }), name + '.gpl')
   if (kind === 'mosaic') return saveBlob(await makePreview(url, recipe.size, true), name + '-3x3.png')
   const response = await fetch(url)
   if (!response.ok) throw Error('Falha ao ler o resultado.')
@@ -64,7 +64,7 @@ export async function exportMaterial(kind: string, material: Material, recipe: R
     'illustrated.png': new Uint8Array(await image.arrayBuffer()),
     'preview-4x.png': new Uint8Array(await preview.arrayBuffer()),
     'mosaic-3x3.png': new Uint8Array(await mosaic.arrayBuffer()),
-    'palette.gpl': strToU8(paletteText(recipe.palette, material.name)),
+    'palette.gpl': strToU8(paletteText(activePalette, material.name)),
     'recipe.json': strToU8(JSON.stringify({ name: material.name, ...recipe }, null, 2)),
     'source.json': strToU8(JSON.stringify(material.source, null, 2)),
   }, { level: 4 })

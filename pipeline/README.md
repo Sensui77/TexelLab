@@ -25,6 +25,11 @@ O mapa de altura é opcional e deve estar alinhado ao albedo. Sem ele, o relevo 
 | `size` | `--size` | 64, 128, 256, 512 | Lado do tile. A origem é lida em 2× esse tamanho. |
 | `zoom`, `cropX`, `cropY` | `--zoom`, `--crop-x`, `--crop-y` | 1, 2, 4 e 0..1 | Bloco da origem que vira o tile: o lado inteiro, a metade ou um quarto. 0.5 centraliza. |
 | `delight` | `--delight [n]` | 0..100 | Uniformização macro do brilho. Sem valor, 55 (o `true` da 2.0). Um valor explícito deve ser um número finito na faixa. |
+| `delightUniform` | `--delight-uniform` | sim/não | Quando ativo, escala `L`, `a` e `b` proporcionalmente em OKLab no Delight para preservar a saturação relativa (`C/L`). |
+| `paletteMode` | `--palette-mode` | profile/extract | `"profile"` (padrão) usa a paleta fixa; `"extract"` gera a rampa (ou sub-rampas) a partir do croma real da foto por faixa tonal em OKLab. |
+| `hueShift` | `--hue-shift` | 0..100 | Controla o hue shift sutil em `"extract"` (padrão 50; 0 = croma literal), atenuando rotação e ganho em cinzas quase neutros. |
+| `splitMode` | `--split-mode` | legacy/single/kmeans2 | Em `stone`/`metal`: `"legacy"` usa limiares fixos; `"single"` usa rampa única; `"kmeans2"` separa 2 centros determinísticos em `(a, b)` OKLab com recuo automático para rampa única se separação `< 0.02` ou grupo menor `< 2.5%`. |
+| `minSpan` | `--min-span` | 0..1 | Faixa mínima antes de normalizar `P97.5 - P2.5` (ex.: `0.11`; `0` = legado). |
 | `linearDownsample` | `--linear-downsample` | sim/não | Reduz cor e altura por média de área em luz linear, convertendo de volta a sRGB para o motor. Ausente ou `false` mantém a redução legada. |
 | `calm` | `--calm` | 0..100 | Zona morta: limiar de 0 a 0,10 em OKLab abaixo do qual a superfície é achatada. |
 | `simplify` | `--simplify` | 0..100 | Raio do Kuwahara. |
@@ -54,6 +59,11 @@ Acrescente estes campos a uma receita existente e abra o arquivo na interface ou
 | `flatBrickFallback` | `false` | Em `true`, só `brick` descarta o mapa se `P96.5 - P3.5 < 0.04` na amostra de altura reduzida. Todos os passes usam a rota sem mapa, inclusive a zona morta. Um mapa raso em `tile` continua válido. |
 | `seamlessMode` | `"legacy"` | Com `seamless: true`, `"periodic"` mantém a aproximação de bordas, mas dispensa a cópia final da linha e coluna iniciais. |
 | `paintingMode` | `"auto"` | `"on"` mantém a preparação e a limpeza de pintura mesmo quando `strokes`, `ink` e `volume` são zero. Só os passes com valor positivo atuam. `"off"` ignora os três valores. `"auto"` infere o modo como na 2.6. |
+| `paletteMode` | `"profile"` | `"extract"` gera a rampa (ou sub-rampas quando houver split) usando o croma médio real da foto por faixa tonal em OKLab, preservando a família de matiz. |
+| `hueShift` | `50` (em `"extract"`) | `0..100` controla o hue shift sutil (sombra mais fria em direção ao índigo, luz mais quente em direção ao dourado), atenuado em cinzas quase neutros. `0` = croma literal. |
+| `delightUniform` | `false` | Em `true`, escala `L`, `a` e `b` proporcionalmente em OKLab no Delight, preservando a saturação relativa (`C/L`). |
+| `splitMode` | `"legacy"` | Em `stone` e `metal`, `"single"` usa rampa única com toda a paleta; `"kmeans2"` agrupa em 2 centros determinísticos em `(a, b)` OKLab e normaliza cada grupo sem `value * 2.7 + 0.15`, recuando para rampa única se separação `< 0.02` ou grupo menor `< 2.5%`. |
+| `minSpan` | `0` | Quando `> 0` (ex.: `0.11`), se `P97.5 - P2.5 < minSpan`, expande a faixa para `minSpan` centrada no ponto médio antes de normalizar. |
 
 ## Etapas
 

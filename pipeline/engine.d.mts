@@ -2,6 +2,8 @@ export type GrainAxis = 'auto' | 'x' | 'y' | 'local'
 export type HeightPolarity = 'auto' | 'normal' | 'inverted'
 export type SeamlessMode = 'legacy' | 'periodic'
 export type PaintingMode = 'auto' | 'on' | 'off'
+export type PaletteMode = 'profile' | 'extract'
+export type SplitMode = 'legacy' | 'single' | 'kmeans2'
 
 export interface EngineRecipe {
   size: number
@@ -32,6 +34,11 @@ export interface EngineRecipe {
   seamlessMode?: SeamlessMode
   paintingMode?: PaintingMode
   linearDownsample?: boolean
+  paletteMode?: PaletteMode
+  hueShift?: number
+  delightUniform?: boolean
+  splitMode?: SplitMode
+  minSpan?: number
 }
 
 export interface CropOptions { zoom?: number; cropX?: number; cropY?: number }
@@ -44,6 +51,8 @@ interface NormalizedFields {
   brush: number; ao: number; splitAt: number; grainAxis: GrainAxis; zoom: 1 | 2 | 4; cropX: number; cropY: number; seamless: boolean
   heightPolarity: HeightPolarity | undefined; unifiedLight: boolean; flatBrickFallback: boolean
   seamlessMode: SeamlessMode; paintingMode: PaintingMode
+  paletteMode: PaletteMode; hueShift: number | undefined; delightUniform: boolean
+  splitMode: SplitMode; minSpan: number
 }
 
 export function normalizeRecipe<T extends object>(recipe: T): Omit<T, keyof NormalizedFields> & NormalizedFields
@@ -53,6 +62,6 @@ export function resizePalette(recipe: Pick<EngineRecipe, 'palette' | 'profile' |
 export function cropRect(width: number, height: number, recipe?: CropOptions): { left: number; top: number; side: number }
 
 export function stylize(rgba: ArrayLike<number>, heightRgba: ArrayLike<number> | null, recipe: EngineRecipe):
-  { pixels: Uint8ClampedArray; indices: Uint8Array; usedColors: number }
+  { pixels: Uint8ClampedArray; indices: Uint8Array; usedColors: number; palette: string[] }
 
 export function gpl(palette: string[], name?: string): string

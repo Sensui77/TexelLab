@@ -46,6 +46,11 @@ Acrescente os campos desejados ao `recipe.json` exportado. Abra-o em **Ajustes a
 | `seamlessMode` | `"periodic"` mantém a aproximação das bordas com `seamless: true`, mas não duplica a última linha e coluna. | `"legacy"` |
 | `paintingMode` | `"on"` mantém o filtro e o acabamento de pintura com os três controles em zero, sem ativar pinceladas, traço ou volume. `"off"` ignora os três valores; o interruptor em modos explícitos alterna o modo sem zerá-los. | `"auto"`: infere pelos três valores. |
 | `linearDownsample` | `true` reduz cor e altura em luz linear antes de voltar a sRGB. No CLI, use `--linear-downsample`. | `false`: reamostragem legada. |
+| `paletteMode` | `"extract"` gera a rampa (ou sub-rampas, se houver split) a partir do croma real da foto por faixa tonal em OKLab, preservando a família de matiz. No diálogo **Importar textura**, **Extrair da foto** é o novo padrão. No CLI: `--palette-mode extract`. | `"profile"`: paleta fixa do perfil. |
+| `hueShift` | `0..100` controla o hue shift sutil em `"extract"` (sombra mais fria em direção ao índigo, luz mais quente em direção ao dourado), atenuado em cinzas quase neutros. `0` mantém o croma literal. No CLI: `--hue-shift`. | `50` quando `"extract"`. |
+| `delightUniform` | `true` escala `L`, `a` e `b` proporcionalmente em OKLab durante o Delight, preservando a saturação relativa (`C/L`). Ativado por padrão ao importar com **Extrair da foto**. No CLI: `--delight-uniform`. | `false`: escala apenas `L`. |
+| `splitMode` | Em perfis com split (`stone` e `metal`): `"single"` usa rampa única com toda a paleta; `"kmeans2"` agrupa pixels por k-means determinístico (2 centros) no plano de croma `(a, b)` em OKLab e normaliza cada grupo sem `value * 2.7 + 0.15`, recuando para rampa única se separação `< 0.02` ou grupo menor `< 2.5%`. No CLI: `--split-mode`. | `"legacy"`: limiares OKLab fixos. |
+| `minSpan` | `0..1` define a largura tonal mínima antes da normalização: se `P97.5 - P2.5 < minSpan`, expande a faixa para `minSpan` centrada no ponto médio (ex.: `0.11` em novas importações evita amplificar ruído em superfícies quase planas). No CLI: `--min-span`. | `0`: comportamento legado. |
 
 ## Acabamento da 2.2
 

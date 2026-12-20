@@ -67,7 +67,7 @@ for (const preset of presets) {
   const again = stylize(rgb, height, preset);
   assert.deepEqual(again.pixels, result.pixels);
   assert.deepEqual(again.indices, result.indices);
-  const neutral = stylize(rgb, height, { ...preset, unifiedLight: false, flatBrickFallback: false, seamlessMode: 'legacy', paintingMode: 'auto' });
+  const neutral = stylize(rgb, height, { ...preset, unifiedLight: false, flatBrickFallback: false, seamlessMode: 'legacy', paintingMode: 'auto', paletteMode: 'profile', delightUniform: false, splitMode: 'legacy', minSpan: 0 });
   assert.deepEqual(neutral.indices, result.indices, `${preset.name}: explicit defaults changed the 2.6 output`);
   const painting = {};
   for (const key of Object.keys(noPaint)) {

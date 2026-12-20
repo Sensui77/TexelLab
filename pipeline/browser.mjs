@@ -56,5 +56,5 @@ export async function renderTexture({ source, height, recipe, preparedRgba }) {
   const blob = canvas.convertToBlob
     ? await canvas.convertToBlob({ type: 'image/png' })
     : await new Promise((resolve, reject) => canvas.toBlob(b => b ? resolve(b) : reject(Error('Falha ao codificar o PNG.')), 'image/png'));
-  return { blob, colors: result.usedColors };
+  return { blob, colors: result.usedColors, palette: result.palette };
 }

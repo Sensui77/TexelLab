@@ -34,7 +34,8 @@ export async function renderFile(input, height, recipe, directory) {
   if (![64, 128, 256, 512].includes(n)) throw Error('Invalid size');
   const [rgb, h] = await Promise.all([decodeFile(input, recipe), height ? decodeFile(height, recipe) : null]);
   const result = stylize(rgb, h, recipe);
-  const encoded = await encodeTile(result.pixels, recipe);
+  const effectivePalette = result.palette || recipe.palette;
+  const encoded = await encodeTile(result.pixels, { ...recipe, palette: effectivePalette });
   const { isPalette: indexed } = await sharp(encoded).metadata();
   await fs.mkdir(directory, { recursive: true });
   await Promise.all([
@@ -43,7 +44,7 @@ export async function renderFile(input, height, recipe, directory) {
     sharp({ create: { width: n * 3, height: n * 3, channels: 3, background: '#000000' } })
       .composite(Array.from({ length: 9 }, (_, i) => ({ input: encoded, left: i % 3 * n, top: Math.floor(i / 3) * n })))
       .png(indexed ? { palette: true, dither: 0 } : {}).toFile(path.join(directory, 'mosaic.png')),
-    fs.writeFile(path.join(directory, 'palette.gpl'), gpl(recipe.palette, recipe.name || 'TexelLab')),
+    fs.writeFile(path.join(directory, 'palette.gpl'), gpl(effectivePalette, recipe.name || 'TexelLab')),
     fs.writeFile(path.join(directory, 'recipe.json'), JSON.stringify(recipe, null, 2)),
   ]);
   return { result, rgb, height: h, encoded };
@@ -57,6 +58,11 @@ node cli.mjs --input photo.jpg [--preset brick|stone|wood|tile|metal|plaster] [-
   --crop-x 0..1 --crop-y 0..1   posição do recorte (0.5 = centro)
   --linear-downsample      reduz a entrada em luz linear (padrão: desativado)
   --delight [0..100]        uniformização macro de brilho (sem valor: 55)
+  --delight-uniform         escala L, a e b proporcionalmente no delight
+  --palette-mode profile|extract  paleta fixa do perfil ou extraída da foto
+  --hue-shift 0..100        rotação sutil de matiz em extract (padrão: 50, 0 = literal)
+  --split-mode legacy|single|kmeans2  separação de sub-rampas em stone/metal
+  --min-span 0..1           faixa mínima antes da normalização (ex.: 0.11; 0 = legado)
   --simplify 0..100         tamanho das formas (Kuwahara)
   --calm 0..100             zona morta: achata o que é calmo antes do filtro
   --grain 0..100            alonga a janela no eixo dos veios
@@ -119,6 +125,30 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       const count = args.includes('--colors') ? Number(get('--colors')) : recipe.palette.length;
       Object.assign(recipe, resizePalette(recipe, count));
     }
+    if (args.includes('--palette-mode')) {
+      const mode = get('--palette-mode');
+      if (!['profile', 'extract'].includes(mode)) throw Error('Invalid --palette-mode');
+      recipe.paletteMode = mode;
+    }
+    if (args.includes('--hue-shift')) {
+      const raw = get('--hue-shift');
+      const value = raw?.trim() ? Number(raw) : NaN;
+      if (!Number.isFinite(value) || value < 0 || value > 100) throw Error('Invalid --hue-shift');
+      recipe.hueShift = value;
+    }
+    if (args.includes('--split-mode')) {
+      const mode = get('--split-mode');
+      if (!['legacy', 'single', 'kmeans2'].includes(mode)) throw Error('Invalid --split-mode');
+      recipe.splitMode = mode;
+    }
+    if (args.includes('--min-span')) {
+      const raw = get('--min-span');
+      const value = raw?.trim() ? Number(raw) : NaN;
+      if (!Number.isFinite(value) || value < 0 || value > 1) throw Error('Invalid --min-span');
+      recipe.minSpan = value;
+    }
+    if (args.includes('--delight-uniform')) recipe.delightUniform = true;
+    if (args.includes('--no-delight-uniform')) recipe.delightUniform = false;
     if (args.includes('--linear-downsample')) recipe.linearDownsample = true;
     if (args.includes('--seamless')) recipe.seamless = true;
     if (args.includes('--no-seamless')) recipe.seamless = false;

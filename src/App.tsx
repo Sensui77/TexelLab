@@ -15,7 +15,7 @@ const pageFromHash = (): Page => window.location.hash === '#biblioteca' ? 'libra
 const readLocal = <T,>(key: string, fallback: T): T => {
   try { return JSON.parse(localStorage.getItem('texellab.2.' + key) || 'null') ?? fallback } catch { return fallback }
 }
-const nothing = { key: '', id: '', url: '', colors: 0, error: '' }
+const nothing = { key: '', id: '', url: '', colors: 0, palette: [] as string[], error: '' }
 
 export default function App() {
   const [page, setPage] = useState<Page>(pageFromHash)
@@ -44,6 +44,10 @@ export default function App() {
   // While a new render is on its way, the last one of this material stays on screen.
   const result = defaultResult ? legacy?.url ?? material.result : rendered.id === material.id && rendered.url ? rendered.url : material.result || material.original
   const colors = current ? rendered.colors : legacy?.colors ?? material.usedColors
+  const activePalette = recipe.paletteMode === 'extract'
+    ? (current && rendered.palette.length === recipe.palette.length ? rendered.palette
+      : defaultResult && material.extractedPalette?.length === recipe.palette.length ? material.extractedPalette : recipe.palette)
+    : recipe.palette
   const error = current ? rendered.error : ''
   // With a crop, the comparison shows the same block of the source that became the tile.
   const original = recipe.zoom > 1 && cropped.id === material.id && cropped.url ? cropped.url : material.original
@@ -78,11 +82,12 @@ export default function App() {
         }
         const url = URL.createObjectURL(output.blob), previous = liveUrl.current
         liveUrl.current = url
-        setRendered({ key: renderKey, id: material.id, url, colors: output.colors, error: '' })
+        setRendered({ key: renderKey, id: material.id, url, colors: output.colors, palette: output.palette, error: '' })
         if (previous) window.setTimeout(() => URL.revokeObjectURL(previous), 4000)
         if (material.custom && !material.result && renderKey === recipeKey(material.id, baseRecipe)) {
           const reader = new FileReader()
-          reader.onload = () => setCustom(items => items.map(m => m.id === material.id ? { ...m, result: String(reader.result), usedColors: output.colors } : m))
+          reader.onload = () => setCustom(items => items.map(m => m.id === material.id
+            ? { ...m, result: String(reader.result), usedColors: output.colors, extractedPalette: output.palette } : m))
           reader.readAsDataURL(output.blob)
         }
       }, preparedUrl)
@@ -127,7 +132,7 @@ export default function App() {
           <button className="button button-secondary import-button" onClick={() => setDialog('import')}><Upload size={16} />Importar textura</button></div>
         <div className="workbench">
           <Preview {...previewProps} onExpand={() => setDialog('expand')} />
-          <Inspector material={material} recipe={recipe} onChange={updateRecipe} busy={busy || Boolean(error)}
+          <Inspector material={material} recipe={recipe} displayPalette={activePalette} onChange={updateRecipe} busy={busy || Boolean(error)}
             onReset={reset} onExport={() => setDialog('export')} notify={notify} />
         </div>
         {error && <div className="error-message" role="alert">{error} <button onClick={reset}>Restaurar parâmetros</button></div>}
@@ -143,7 +148,7 @@ export default function App() {
       <footer className="site-footer"><div><Cpu size={13} /><span>Processamento local</span><span className="footer-divider">/</span><span className="footer-engine">TexelLab Engine {ENGINE_VERSION}</span></div>
         <div className="source-credit">Texturas CC0<span className="footer-divider">/</span><a href="https://polyhaven.com/textures" target="_blank" rel="noreferrer">Poly Haven<ExternalLink size={10} /></a><span className="credit-plus">+</span><a href="https://www.texturecan.com/details/537/" target="_blank" rel="noreferrer">TextureCan<ExternalLink size={10} /></a></div></footer>
     </main>
-    {dialog === 'export' && <ExportDialog material={material} recipe={recipe} result={result} colors={colors} notify={notify} onClose={() => setDialog(null)} />}
+    {dialog === 'export' && <ExportDialog material={material} recipe={recipe} result={result} colors={colors} activePalette={activePalette} notify={notify} onClose={() => setDialog(null)} />}
     {dialog === 'import' && <ImportDialog presets={presets} onClose={() => setDialog(null)} onImport={m => { setCustom(p => [...p, m]); setActiveId(m.id); setView('compare'); navigate('lab'); notify('Textura importada. Preparando a ilustração.') }} />}
     {dialog === 'expand' && <Modal title={material.name} eyebrow="INSPEÇÃO / VISTA AMPLIADA" wide onClose={() => setDialog(null)}><Preview {...previewProps} expanded /><p className="expanded-caption">{view === 'compare' ? 'Arraste o divisor ou use as setas do teclado para comparar.' : view === 'mosaic' ? 'Verifique o ritmo das formas e a continuidade entre os nove tiles.' : 'Resultado exibido com ampliação nearest, sem suavização.'}</p></Modal>}
     {dialog === 'report' && <ReportDialog materials={presets} onClose={() => setDialog(null)} />}

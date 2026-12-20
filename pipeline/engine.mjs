@@ -16,6 +16,11 @@ const LIGHT_X = 0.56, LIGHT_Y = 0.83; // Magnitudes for a light at the top left.
 // Fills defaults. `delight: true` from 2.0 recipes equals 55.
 export function normalizeRecipe(recipe) {
   const cut = recipe.splitAt, rest = recipe.palette?.length - cut;
+  const paletteMode = recipe.paletteMode === 'extract' ? 'extract' : 'profile';
+  const hueShift = recipe.hueShift === undefined ? (paletteMode === 'extract' ? 50 : undefined)
+    : (typeof recipe.hueShift === 'number' && Number.isFinite(recipe.hueShift) ? clamp(recipe.hueShift, 0, 100) : undefined);
+  const splitMode = ['legacy', 'single', 'kmeans2'].includes(recipe.splitMode) ? recipe.splitMode : 'legacy';
+  const minSpan = typeof recipe.minSpan === 'number' && Number.isFinite(recipe.minSpan) ? clamp(recipe.minSpan, 0, 1) : 0;
   return {
     ...recipe,
     simplify: recipe.simplify ?? 72, relief: recipe.relief ?? 48, dither: recipe.dither ?? 18,
@@ -33,6 +38,11 @@ export function normalizeRecipe(recipe) {
     flatBrickFallback: recipe.flatBrickFallback === true,
     seamlessMode: recipe.seamlessMode === 'periodic' ? 'periodic' : 'legacy',
     paintingMode: ['on', 'off'].includes(recipe.paintingMode) ? recipe.paintingMode : 'auto',
+    paletteMode,
+    hueShift,
+    delightUniform: recipe.delightUniform === true,
+    splitMode,
+    minSpan,
   };
 }
 
@@ -82,10 +92,190 @@ export function cropRect(width, height, recipe = {}) {
   return { left: Math.round((width - side) * cropX), top: Math.round((height - side) * cropY), side };
 }
 
-function range(values, low = 0.025, high = 0.975) {
+function range(values, low = 0.025, high = 0.975, minSpan = 0) {
   const sorted = values.slice().sort();
   const min = sorted[Math.floor(low * (sorted.length - 1))];
-  return [min, Math.max(0.0001, sorted[Math.floor(high * (sorted.length - 1))] - min)];
+  const max = sorted[Math.floor(high * (sorted.length - 1))];
+  const rawSpan = max - min;
+  if (minSpan > 0 && rawSpan < minSpan) {
+    const mid = 0.5 * (min + max);
+    return [mid - 0.5 * minSpan, minSpan];
+  }
+  return [min, Math.max(0.0001, rawSpan)];
+}
+
+function oklabToLinearRgb(L, a, b) {
+  const l_ = L + 0.3963377774 * a + 0.2158037573 * b;
+  const m_ = L - 0.1055613458 * a - 0.0638541728 * b;
+  const s_ = L - 0.0894841775 * a - 1.2914855480 * b;
+  const l = l_ * l_ * l_, m = m_ * m_ * m_, s = s_ * s_ * s_;
+  return [
+    +4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+    -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+    -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s,
+  ];
+}
+
+function linearToSrgbByte(x) {
+  const c = clamp(x, 0, 1);
+  const s = c <= 0.0031308 ? 12.92 * c : 1.055 * (c ** (1 / 2.4)) - 0.055;
+  return Math.round(clamp(s, 0, 1) * 255);
+}
+
+// Gamut-preserving OKLab -> sRGB hex conversion: scales chroma radially at fixed L and hue.
+function oklabToHex(L, a, b) {
+  const lc = clamp(L, 0, 1);
+  const inGamut = c => c[0] >= 0 && c[0] <= 1 && c[1] >= 0 && c[1] <= 1 && c[2] >= 0 && c[2] <= 1;
+  let rgbLin = oklabToLinearRgb(lc, a, b);
+  if (!inGamut(rgbLin)) {
+    let lo = 0, hi = 1;
+    for (let k = 0; k < 14; k++) {
+      const mid = 0.5 * (lo + hi);
+      const cand = oklabToLinearRgb(lc, a * mid, b * mid);
+      if (inGamut(cand)) { lo = mid; rgbLin = cand; }
+      else hi = mid;
+    }
+    rgbLin = oklabToLinearRgb(lc, a * lo, b * lo);
+  }
+  return '#' + rgbLin.map(v => linearToSrgbByte(v).toString(16).padStart(2, '0')).join('');
+}
+
+const H_COOL = -1.48; // ~ -85 deg in OKLab (indigo-blue; prevents dark blues from shifting teal/green)
+const H_WARM = 1.54;  // ~ +88 deg in OKLab (sunlit warm gold)
+
+// Extract a ramp of `count` colors for one group using real per-band OKLab chroma.
+// Gently opens contrast without crushing to pure black/white, and attenuates hue shift
+// and chroma gain for near-neutral grays so slate/gray never drifts warm/brown.
+function extractGroupRamp(L, A, B, groups, groupId, count, groupLo, groupSpan, hueShift) {
+  const total = L.length;
+  const hs = clamp(hueShift ?? 50, 0, 100) / 100;
+  const binA = new Float64Array(count), binB = new Float64Array(count), binL = new Float64Array(count);
+  const binCount = new Float64Array(count);
+  let sumA = 0, sumB = 0, sumL = 0, members = 0;
+  const invSpan = 1 / Math.max(0.0001, groupSpan);
+  for (let i = 0; i < total; i++) {
+    if (groups[i] !== groupId) continue;
+    const u = clamp((L[i] - groupLo) * invSpan);
+    const bin = Math.min(count - 1, Math.floor(u * count));
+    binA[bin] += A[i]; binB[bin] += B[i]; binL[bin] += L[i]; binCount[bin]++;
+    sumA += A[i]; sumB += B[i]; sumL += L[i]; members++;
+  }
+  if (!members) {
+    return Array.from({ length: count }, (_, k) => {
+      const pos = count > 1 ? k / (count - 1) : 0.5;
+      return oklabToHex(0.2 + pos * 0.65, 0, 0);
+    });
+  }
+  const meanA = sumA / members, meanB = sumB / members, meanL = sumL / members;
+  const baseLo = clamp(groupLo, 0.08, 0.92);
+  const baseHi = clamp(groupLo + groupSpan, 0.08, 0.92);
+  const midL = 0.5 * (baseLo + baseHi);
+  const half = Math.max(0.04, 0.5 * (baseHi - baseLo) * 1.14);
+  const minL = Math.max(0.12, Math.min(0.86, midL - half));
+  const maxL = Math.min(0.94, Math.max(minL + 0.06, midL + half));
+
+  const stops = [];
+  for (let k = 0; k < count; k++) {
+    const pos = count > 1 ? k / (count - 1) : 0.5;
+    const Lk = minL + pos * (maxL - minL);
+    let wSum = 0, aSum = 0, bSum = 0, lSum = 0;
+    for (let j = 0; j < count; j++) {
+      if (!binCount[j]) continue;
+      const d = j - k;
+      const w = Math.exp(-0.5 * d * d / 0.85);
+      wSum += binCount[j] * w;
+      aSum += binA[j] * w;
+      bSum += binB[j] * w;
+      lSum += binL[j] * w;
+    }
+    let ak = wSum > 0 ? aSum / wSum : meanA;
+    let bk = wSum > 0 ? bSum / wSum : meanB;
+    const obsL = wSum > 0 ? lSum / wSum : meanL;
+    if (binCount[k] < members * 0.01 && obsL > 0.05) {
+      const ratio = clamp(Lk / obsL, 0.72, 1.15);
+      ak *= ratio; bk *= ratio;
+    }
+    const C = Math.hypot(ak, bk);
+    let hue = Math.atan2(bk, ak);
+    const chromaGate = smoothstep(0.012, 0.055, C);
+    const s = (pos - 0.5) * 2;
+    if (hs > 0 && chromaGate > 0) {
+      const targetHue = s < 0 ? H_COOL : H_WARM;
+      hue += hs * chromaGate * Math.abs(s) * 0.24 * Math.sin(targetHue - hue);
+    }
+    const midBell = 1 - s * s;
+    const chromaScale = 1 + hs * chromaGate * (0.08 * midBell - 0.08 * Math.max(0, s));
+    const Cnext = C * chromaScale;
+    stops.push(oklabToHex(Lk, Cnext * Math.cos(hue), Cnext * Math.sin(hue)));
+  }
+  return stops;
+}
+
+// Deterministic 2-means clustering in the OKLab chroma plane (a, b), projected to mean L
+// so pure shading of one homogeneous chromatic surface does not split into fake groups.
+// Returns null (falling back to single ramp) if cluster separation < 0.02 or minority < 2.5%.
+function kmeans2Chroma(L, A, B) {
+  const total = A.length;
+  let meanL = 0;
+  for (let i = 0; i < total; i++) meanL += L[i];
+  meanL = Math.max(0.08, meanL / total);
+
+  const ca = new Float32Array(total), cb = new Float32Array(total);
+  let meanA = 0, meanB = 0;
+  for (let i = 0; i < total; i++) {
+    const scale = meanL / Math.max(0.08, L[i]);
+    const a = A[i] * scale, b = B[i] * scale;
+    ca[i] = a; cb[i] = b;
+    meanA += a; meanB += b;
+  }
+  meanA /= total; meanB /= total;
+
+  // Odd stride is coprime to power-of-two tile width, visiting all rows and columns deterministically.
+  const step = Math.max(1, (Math.floor(total / 4096) | 1));
+  const samples = [];
+  for (let i = 0; i < total; i += step) samples.push(i);
+  const pickFar = (refA, refB) => {
+    const ranked = samples.map(idx => {
+      const da = ca[idx] - refA, db = cb[idx] - refB;
+      return { idx, d2: da * da + db * db };
+    });
+    ranked.sort((u, v) => u.d2 - v.d2 || u.idx - v.idx);
+    const chosen = ranked[Math.min(ranked.length - 1, Math.floor(0.985 * (ranked.length - 1)))].idx;
+    return [ca[chosen], cb[chosen]];
+  };
+
+  let [c1a, c1b] = pickFar(meanA, meanB);
+  let [c0a, c0b] = pickFar(c1a, c1b);
+  const assign = new Uint8Array(total);
+  let count0 = 0, count1 = 0;
+
+  for (let iter = 0; iter < 16; iter++) {
+    let s0a = 0, s0b = 0, s1a = 0, s1b = 0;
+    count0 = 0; count1 = 0;
+    for (let i = 0; i < total; i++) {
+      const a = ca[i], b = cb[i];
+      const d0 = (a - c0a) ** 2 + (b - c0b) ** 2;
+      const d1 = (a - c1a) ** 2 + (b - c1b) ** 2;
+      if (d0 <= d1) { assign[i] = 0; s0a += a; s0b += b; count0++; }
+      else { assign[i] = 1; s1a += a; s1b += b; count1++; }
+    }
+    if (!count0 || !count1) return null;
+    const n0a = s0a / count0, n0b = s0b / count0;
+    const n1a = s1a / count1, n1b = s1b / count1;
+    const move = Math.hypot(n0a - c0a, n0b - c0b) + Math.hypot(n1a - c1a, n1b - c1b);
+    c0a = n0a; c0b = n0b; c1a = n1a; c1b = n1b;
+    if (move < 1e-6) break;
+  }
+
+  if (Math.hypot(c1a - c0a, c1b - c0b) < 0.02 || Math.min(count0, count1) / total < 0.025) return null;
+
+  // Majority cluster becomes group 0; break exact ties deterministically by lower chroma, then a, then b.
+  const c0Mag = Math.hypot(c0a, c0b), c1Mag = Math.hypot(c1a, c1b);
+  const flip = count1 > count0 || (count1 === count0 && (c1Mag < c0Mag - 1e-7 || (Math.abs(c1Mag - c0Mag) <= 1e-7 && (c1a < c0a || (c1a === c0a && c1b < c0b)))));
+  if (flip) {
+    for (let i = 0; i < total; i++) assign[i] ^= 1;
+  }
+  return assign;
 }
 
 // A periodic box filter has no clamped-edge halo at the tile boundary.
@@ -1483,7 +1673,8 @@ function clusterCharcoalDither(clean, preDither, inDither, band, groups, tops, j
 export function stylize(rgba, heightRgba, input) {
   const recipe = normalizeRecipe(input);
   const { size: n, profile, palette, simplify, relief, dither, delight, calm, grain, grout, brush, ao, seamless } = recipe;
-  const { heightPolarity, unifiedLight, flatBrickFallback, seamlessMode, paintingMode } = recipe;
+  const { heightPolarity, unifiedLight, flatBrickFallback, seamlessMode, paintingMode,
+    paletteMode, hueShift, delightUniform, splitMode, minSpan } = recipe;
   if (![64, 128, 256, 512].includes(n) || rgba.length !== n * n * 16) throw Error('Invalid input dimensions');
   if (heightRgba && heightRgba.length !== rgba.length) throw Error('Invalid height dimensions');
   if (!isPalette(palette)) throw Error('Invalid palette');
@@ -1520,7 +1711,11 @@ export function stylize(rgba, heightRgba, input) {
     const light = blur(blur(planes[0], w, reach), w, reach);
     const mean = light.reduce((a, b) => a + b, 0) / count;
     const floor = 1 - amount * 0.18 / 0.55, ceiling = 1 + amount * 0.4;
-    for (let i = 0; i < count; i++) planes[0][i] *= clamp((mean / Math.max(0.02, light[i])) ** amount, floor, ceiling);
+    for (let i = 0; i < count; i++) {
+      const gain = clamp((mean / Math.max(0.02, light[i])) ** amount, floor, ceiling);
+      planes[0][i] *= gain;
+      if (delightUniform) { planes[1][i] *= gain; planes[2][i] *= gain; }
+    }
   }
 
   // Dead zone before Kuwahara: flatten what is calm.
@@ -1553,10 +1748,10 @@ export function stylize(rgba, heightRgba, input) {
   const [L, A, B] = planes, total = n * n;
   // With a dead zone the tone range comes from the surface before flattening,
   // so the dominant color keeps its natural place on the ramp.
-  const [lo, span] = range(toneGuide || L);
+  const [lo, span] = range(toneGuide || L, 0.025, 0.975, minSpan);
   const mapped = elevation !== null;
   const height = mappedHeight ?? (mapped ? down2(elevation, n) : L.slice());
-  let [hlo, hspan] = mappedRange ?? range(height, 0.035, 0.965);
+  let [hlo, hspan] = mappedRange ?? range(height, 0.035, 0.965, mapped ? 0 : minSpan);
   const lightAt = profile === 'stone' && span >= 0.001 ? i => clamp((L[i] - lo) / span) : null;
   const resolvedHeight = mapped && heightPolarity !== undefined;
   // Resolve the raw height once, before AO or derivatives. Only legacy recipes
@@ -1574,13 +1769,31 @@ export function stylize(rgba, heightRgba, input) {
   const form = blur(height, n, 1), macro = blur(form, n, Math.max(2, Math.round(n / 64)));
   const band = new Float32Array(total), groups = new Uint8Array(total);
   const indices = new Uint8Array(total);
-  const split = splitRamp(profile);
+  let split = splitRamp(profile) && splitMode !== 'single';
+  let kmeansAssign = null;
+  if (split && splitMode === 'kmeans2') {
+    kmeansAssign = kmeans2Chroma(L, A, B);
+    if (!kmeansAssign) split = false;
+  }
   const levels = split ? recipe.splitAt || Math.floor(palette.length / 2) : palette.length;
   // Old hand-authored odd palettes used two floor(N/2) ramps. Only an explicit split
-  // assigns the extra swatch, so resizing can use all colors without changing old renders.
+  // (or adaptive kmeans2) assigns the extra swatch without changing old renders.
   const tops = new Uint8Array(palette.length);
   tops[0] = levels - 1;
-  if (split) tops[levels] = (recipe.splitAt ? palette.length - levels : levels) - 1;
+  if (split) tops[levels] = ((recipe.splitAt || splitMode === 'kmeans2') ? palette.length - levels : levels) - 1;
+  let groupRanges = null;
+  if (split && kmeansAssign) {
+    const refL = toneGuide || L;
+    let n0 = 0, n1 = 0;
+    for (let i = 0; i < total; i++) if (kmeansAssign[i]) n1++; else n0++;
+    const l0 = new Float32Array(n0), l1 = new Float32Array(n1);
+    let p0 = 0, p1 = 0;
+    for (let i = 0; i < total; i++) {
+      if (kmeansAssign[i]) l1[p1++] = refL[i];
+      else l0[p0++] = refL[i];
+    }
+    groupRanges = [range(l0, 0.025, 0.975, minSpan), range(l1, 0.025, 0.975, minSpan)];
+  }
   for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
     const i = y * n + x, h = form[i], value = clamp((L[i] - lo) / span);
     const dx = form[y * n + (x + 1) % n] - form[y * n + (x + n - 1) % n];
@@ -1591,11 +1804,31 @@ export function stylize(rgba, heightRgba, input) {
       const face = clamp((h - 0.13) / 0.26);
       t = 0.055 + face * (0.24 + 0.39 * value + 0.18 * h);
     } else if (profile === 'stone') {
-      groups[i] = (B[i] > 0.038 && A[i] < 0.005 && value < 0.52) ? levels : 0;
-      t = 0.06 + 0.66 * value + 0.22 * h;
+      if (splitMode === 'legacy') {
+        groups[i] = (B[i] > 0.038 && A[i] < 0.005 && value < 0.52) ? levels : 0;
+        t = 0.06 + 0.66 * value + 0.22 * h;
+      } else if (groupRanges) {
+        const k = kmeansAssign[i];
+        groups[i] = k ? levels : 0;
+        const gv = clamp((L[i] - groupRanges[k][0]) / groupRanges[k][1]);
+        t = 0.06 + 0.66 * gv + 0.22 * h;
+      } else {
+        groups[i] = 0;
+        t = 0.06 + 0.66 * value + 0.22 * h;
+      }
     } else if (profile === 'metal') {
-      groups[i] = A[i] > 0.015 && B[i] > 0.018 ? levels : 0;
-      t = groups[i] ? clamp(value * 2.7 + 0.15) : clamp((value - 0.36) * 1.55);
+      if (splitMode === 'legacy') {
+        groups[i] = A[i] > 0.015 && B[i] > 0.018 ? levels : 0;
+        t = groups[i] ? clamp(value * 2.7 + 0.15) : clamp((value - 0.36) * 1.55);
+      } else if (groupRanges) {
+        const k = kmeansAssign[i];
+        groups[i] = k ? levels : 0;
+        const gv = clamp((L[i] - groupRanges[k][0]) / groupRanges[k][1]);
+        t = 0.08 + 0.82 * gv;
+      } else {
+        groups[i] = 0;
+        t = 0.08 + 0.82 * value;
+      }
     } else if (profile === 'tile') t = clamp((L[i] - A[i] * 1.65 - lo) / span);
     else if (profile === 'wood') t = value * 0.7 + h * 0.20 + 0.035;
     const bevel = edge > 0.075 ? clamp((unifiedLight ? LIGHT_X * dx + LIGHT_Y * dy : dx + dy) * 1.05, -0.28, 0.25) : 0;
@@ -1603,7 +1836,7 @@ export function stylize(rgba, heightRgba, input) {
     const shade = (bevel + crease * 0.7) * (relief / 65) * (mapped ? 1 : 0.38);
     // Inside a calm area the relief would only redraw the grain that was just flattened.
     t += calmMap ? shade * (1 - 0.9 * calmMap[i]) : shade;
-    band[i] = clamp(t) * tops[groups[i]];
+    band[i] = clamp(clamp(t) * tops[groups[i]], 0, tops[groups[i]]);
     indices[i] = groups[i] + Math.round(band[i]);
   }
   let joints = null;
@@ -1617,6 +1850,7 @@ export function stylize(rgba, heightRgba, input) {
         const depth = shadow[i] * strength * (calmMap ? 1 - 0.65 * calmMap[i] : 1);
         band[i] = Math.max(0, band[i] - depth * tops[groups[i]]);
       }
+      band[i] = clamp(band[i], 0, tops[groups[i]]);
       indices[i] = groups[i] + Math.round(band[i]);
     }
   }
@@ -1633,7 +1867,10 @@ export function stylize(rgba, heightRgba, input) {
     if (recipe.volume > 0 && pureHeight) castShadows(surface, pureHeight, recipe.volume / 100);
     if (recipe.ink > 0) drawInk(surface, base, recipe.ink / 100, profile);
     if (joints && profile !== 'stone' && profile !== 'metal' && profile !== 'wood') thinJointCorners(surface);
-    for (let i = 0; i < total; i++) indices[i] = groups[i] + Math.round(band[i]);
+    for (let i = 0; i < total; i++) {
+      band[i] = clamp(band[i], 0, tops[groups[i]]);
+      indices[i] = groups[i] + Math.round(band[i]);
+    }
   }
   // Clean isolated clusters before dithering, never erase the intentional hatch.
   const clean = indices.slice();
@@ -1740,7 +1977,7 @@ export function stylize(rgba, heightRgba, input) {
             threshold = baseBayer + (bristleDomino - baseBayer) * bMix;
           }
         }
-        clean[i] = groups[i] + Math.floor(v) + Number((part - 0.5 + width) / (2 * width) > threshold);
+        clean[i] = Math.min(groups[i] + tops[groups[i]], groups[i] + Math.floor(v) + Number((part - 0.5 + width) / (2 * width) > threshold));
       }
     }
     if (painting && bristles) clusterCharcoalDither(clean, preDither, inDither, band, groups, tops, joints, flow, n, brush / 100);
@@ -1749,13 +1986,28 @@ export function stylize(rgba, heightRgba, input) {
     for (let y = 0; y < n; y++) clean[y * n + n - 1] = clean[y * n];
     clean.set(clean.slice(0, n), (n - 1) * n);
   }
-  const colors = palette.map(rgb);
+  let activePalette = palette;
+  if (paletteMode === 'extract') {
+    if (split) {
+      const lo0 = groupRanges ? groupRanges[0][0] : lo;
+      const sp0 = groupRanges ? groupRanges[0][1] : span;
+      const lo1 = groupRanges ? groupRanges[1][0] : lo;
+      const sp1 = groupRanges ? groupRanges[1][1] : span;
+      activePalette = [
+        ...extractGroupRamp(L, A, B, groups, 0, levels, lo0, sp0, hueShift),
+        ...extractGroupRamp(L, A, B, groups, levels, palette.length - levels, lo1, sp1, hueShift),
+      ];
+    } else {
+      activePalette = extractGroupRamp(L, A, B, groups, 0, palette.length, lo, span, hueShift);
+    }
+  }
+  const colors = activePalette.map(rgb);
   const pixels = new Uint8ClampedArray(total * 4), used = new Set();
   for (let i = 0; i < total; i++) {
-    const c = colors[clean[i]]; used.add(palette[clean[i]].toLowerCase());
+    const c = colors[clean[i]]; used.add(activePalette[clean[i]].toLowerCase());
     pixels[i * 4] = c[0]; pixels[i * 4 + 1] = c[1]; pixels[i * 4 + 2] = c[2]; pixels[i * 4 + 3] = 255;
   }
-  return { pixels, indices: clean, usedColors: used.size };
+  return { pixels, indices: clean, usedColors: used.size, palette: activePalette };
 }
 
 export function gpl(palette, name = 'TexelLab') {

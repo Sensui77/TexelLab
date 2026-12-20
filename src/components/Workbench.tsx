@@ -1,7 +1,7 @@
 import { useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react'
 import { ArrowLeftRight, Check, ChevronDown, ChevronLeft, ChevronRight, Columns2, Download, Expand, FileImage, FileJson, Grid3X3, Image as ImageIcon, LoaderCircle, LocateFixed, MoveHorizontal, MoveVertical, Paintbrush, RotateCcw, Scan, Settings2, SlidersHorizontal, Spline } from 'lucide-react'
 import { resizePalette } from '../../pipeline/engine.mjs'
-import type { GrainAxis, Material, Recipe, View } from '../types'
+import type { GrainAxis, Material, PaletteMode, Recipe, SplitMode, View } from '../types'
 import { presets, references } from '../data/materials'
 import { openRecipe } from '../lib/files'
 import './workbench.css'
@@ -142,12 +142,13 @@ const axes: { id: GrainAxis; title: string; icon?: typeof MoveHorizontal; label?
   { id: 'local', title: 'Veios locais', icon: Spline, label: 'Local' },
 ]
 
-function PaletteField({ recipe, onChange }: { recipe: Recipe; onChange: (patch: Partial<Recipe>) => void }) {
-  const { palette, splitAt } = recipe
-  const count = palette.length, cut = splitAt || Math.floor(count / 2)
-  const rows = count <= 8 ? [palette] : [palette.slice(0, cut), palette.slice(cut)]
+function PaletteField({ recipe, displayPalette, onChange }: { recipe: Recipe; displayPalette?: string[]; onChange: (patch: Partial<Recipe>) => void }) {
+  const shown = displayPalette && displayPalette.length === recipe.palette.length ? displayPalette : recipe.palette
+  const { splitAt } = recipe
+  const count = shown.length, cut = splitAt || Math.floor(count / 2)
+  const rows = count <= 8 ? [shown] : [shown.slice(0, cut), shown.slice(cut)]
   return <div className="palette-field" role="group" aria-label="Rampa de cores">
-    <div className="field-heading"><span>Rampa de cores</span>
+    <div className="field-heading"><span>{recipe.paletteMode === 'extract' ? 'Rampa extraída' : 'Rampa de cores'}</span>
       <span className="select-wrap color-count"><select aria-label="Quantidade de cores" value={count}
         onChange={e => onChange(resizePalette(recipe, Number(e.target.value)))}>
         {count < 8 && <option value={count}>{count} cores</option>}
@@ -159,7 +160,7 @@ function PaletteField({ recipe, onChange }: { recipe: Recipe; onChange: (patch: 
         const i = row * cut + col
         return <label key={i} style={{ background: hex }} title={`Editar cor ${i + 1}: ${hex}`}>
           <input type="color" aria-label={`Cor ${i + 1} da paleta`} value={hex}
-            onChange={e => onChange({ palette: palette.map((color, index) => i === index ? e.target.value : color) })} />
+            onChange={e => onChange({ paletteMode: 'profile', palette: shown.map((color, index) => i === index ? e.target.value : color) })} />
         </label>
       })}
     </div>)}</div>
@@ -183,11 +184,14 @@ function RecipeInput({ material, onApply }: { material: Material; onApply: (reci
   </div>
 }
 
-export function Inspector({ material, recipe, busy, onChange, onReset, onExport, notify }: {
-  material: Material; recipe: Recipe; busy: boolean; onChange: (r: Recipe) => void; onReset: () => void; onExport: () => void
+export function Inspector({ material, recipe, displayPalette, busy, onChange, onReset, onExport, notify }: {
+  material: Material; recipe: Recipe; displayPalette?: string[]; busy: boolean; onChange: (r: Recipe) => void; onReset: () => void; onExport: () => void
   notify: (text: string) => void
 }) {
   const set = (patch: Partial<Recipe>) => onChange({ ...recipe, ...patch })
+  const hasSplitProfile = recipe.profile === 'stone' || recipe.profile === 'metal'
+  const minSpanValue = recipe.minSpan ?? 0
+  const hueShiftValue = recipe.hueShift ?? 50
   return <aside className="inspector panel" aria-label="Parâmetros da textura">
     <div className="panel-bar"><h2><SlidersHorizontal size={17} />Parâmetros</h2>
       <button className="reset-button" onClick={onReset} title="Restaurar parâmetros do material" aria-label="Restaurar parâmetros"><RotateCcw size={14} />Restaurar</button></div>
@@ -225,9 +229,36 @@ export function Inspector({ material, recipe, busy, onChange, onReset, onExport,
           <label className="check-field" title="Aproxima as bordas opostas em uma faixa de 6%. Útil quando o recorte não repete sozinho; confira no mosaico.">
             <input type="checkbox" checked={recipe.seamless} onChange={e => set({ seamless: e.target.checked })} /><span>Costurar bordas</span></label>
         </div>
+        <div className="inspector-section" role="group" aria-label="Cor e extração">
+          <h3 className="section-label">Cor e extração</h3>
+          <label className="field-stack span-full"><span>Paleta</span><span className="select-wrap"><select aria-label="Modo de paleta" value={recipe.paletteMode ?? 'profile'}
+            onChange={e => {
+              const mode = e.target.value as PaletteMode
+              set(mode === 'extract' ? { paletteMode: 'extract', hueShift: recipe.hueShift ?? 50 } : { paletteMode: 'profile' })
+            }}>
+            <option value="profile">Usar paleta do perfil</option>
+            <option value="extract">Extrair da foto</option>
+          </select><ChevronDown size={12} /></span></label>
+          {recipe.paletteMode === 'extract' && <>
+            <RangeField name="Hue shift" value={hueShiftValue} onChange={hueShift => set({ hueShift })} hint="0% mantém o croma literal; 50% aplica sombra mais fria e luz mais quente atenuando cinzas neutros." />
+            <label className="check-field" title="Escala L, a e b proporcionalmente em OKLab durante o Delight, preservando a saturação relativa.">
+              <input type="checkbox" checked={recipe.delightUniform === true} onChange={e => set({ delightUniform: e.target.checked })} /><span>Delight uniforme</span></label>
+          </>}
+          {hasSplitProfile && <label className="field-stack span-full"><span>Sub-rampas</span><span className="select-wrap"><select aria-label="Modo de sub-rampas" value={recipe.splitMode ?? 'legacy'}
+            onChange={e => set({ splitMode: e.target.value as SplitMode })}>
+            <option value="legacy">Limiar legado</option>
+            <option value="kmeans2">Adaptativo (k-means 2)</option>
+            <option value="single">Rampa única</option>
+          </select><ChevronDown size={12} /></span></label>}
+          <label className="range-field span-full" title="Faixa tonal mínima antes da normalização (0 = legado; 0.11 evita ampliar ruído em superfícies quase lisas).">
+            <span className="field-heading"><span>Limite de contraste</span><output>{minSpanValue.toFixed(2)}</output></span>
+            <input type="range" min="0" max="30" value={Math.round(minSpanValue * 100)} aria-label="Limite de contraste"
+              onChange={e => set({ minSpan: Number(e.target.value) / 100 })} style={{ '--fill': `${(minSpanValue / 0.3) * 100}%` } as CSSProperties} />
+          </label>
+        </div>
         <RecipeInput key={material.id} material={material} onApply={next => { onChange(next); notify('Receita aplicada ao material.') }} />
       </details>
-      <PaletteField recipe={recipe} onChange={set} />
+      <PaletteField recipe={recipe} displayPalette={displayPalette} onChange={set} />
       <button className="button button-primary export-button" onClick={onExport} disabled={busy}>{busy ? <LoaderCircle size={16} className="spin" /> : <Download size={16} />}{busy ? 'Processando…' : 'Exportar textura'}</button>
     </div>
   </aside>

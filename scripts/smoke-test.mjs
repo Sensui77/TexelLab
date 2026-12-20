@@ -9,27 +9,246 @@ import sharp from 'sharp';
 import { unzipSync } from 'fflate';
 import { createServer, preview } from 'vite';
 import { decodeFile, encodeTile } from '../pipeline/cli.mjs';
-import { normalizeRecipe, stylize } from '../pipeline/engine.mjs';
+import { normalizeRecipe, resizePalette, stylize } from '../pipeline/engine.mjs';
 import { checkGpl, checkMosaic, checkPng, sha256 } from './check-output.mjs';
 
 const localServer = { host: '127.0.0.1', port: 0, open: false };
 let built;
 await fs.mkdir('artifacts', { recursive: true });
-const browser = await chromium.launch();
-const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
-const errors = [];
-const watch = (p, tag = '') => {
-  p.on('pageerror', e => errors.push(tag + e.message));
-  p.on('console', m => { if (m.type() === 'error') errors.push(tag + m.text()); });
-};
-watch(page);
-const rgbaRequests = [];
-page.on('request', request => {
-  const { pathname } = new URL(request.url());
-  if (pathname.endsWith('.rgba.gz')) rgbaRequests.push(pathname);
-});
 const results = [];
 const pass = (name) => { results.push(name); console.log('PASS', name); };
+
+async function checkNewRecipeFeatures() {
+  const presets = JSON.parse(await fs.readFile('pipeline/presets.json', 'utf8'));
+  const n = 64, w = n * 2;
+  const scan = fn => {
+    const data = new Uint8ClampedArray(w * w * 4);
+    for (let y = 0; y < w; y++) for (let x = 0; x < w; x++) {
+      const c = fn(x / 2, y / 2);
+      data.set(typeof c === 'number' ? [c, c, c, 255] : c, (y * w + x) * 4);
+    }
+    return data;
+  };
+  const hexToRgb = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
+  const rgbToOklab = (R, G, B) => {
+    const lin = v => { const x = v / 255; return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; };
+    const r = lin(R), g = lin(G), b = lin(B);
+    const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+    const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+    const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+    return [
+      0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
+      1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
+      0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
+    ];
+  };
+
+  // 1a. paletteMode: "extract" on synthetic blue texture preserves blue (does not turn warm/yellow or greenish in darks).
+  const woodPreset = presets.find(p => p.id === 'wood');
+  const bluePlanks = scan((x, y) => {
+    const t = 0.5 + 0.45 * Math.sin(x * Math.PI / 16) + 0.05 * Math.cos(y * Math.PI / 8);
+    return [Math.round(30 + 65 * t), Math.round(68 + 82 * t), Math.round(145 + 90 * t), 255];
+  });
+  const blueLegacy = stylize(bluePlanks, null, { ...woodPreset, size: n, simplify: 0, relief: 0, dither: 0, strokes: 0, ink: 0, volume: 0 });
+  const blueExtract = stylize(bluePlanks, null, { ...woodPreset, size: n, simplify: 0, relief: 0, dither: 0, strokes: 0, ink: 0, volume: 0, paletteMode: 'extract', hueShift: 50 });
+  const blueLiteral = stylize(bluePlanks, null, { ...woodPreset, size: n, simplify: 0, relief: 0, dither: 0, strokes: 0, ink: 0, volume: 0, paletteMode: 'extract', hueShift: 0 });
+  assert.equal(blueExtract.palette.length, woodPreset.palette.length);
+  const avgChannel = (pixels, ch) => {
+    let s = 0;
+    for (let i = ch; i < pixels.length; i += 4) s += pixels[i];
+    return s / (pixels.length / 4);
+  };
+  assert(avgChannel(blueLegacy.pixels, 0) > avgChannel(blueLegacy.pixels, 2), 'Expected legacy wood palette to turn blue warm');
+  assert(avgChannel(blueExtract.pixels, 2) > avgChannel(blueExtract.pixels, 0) + 40, 'Extracted blue lost blue dominance');
+  assert(avgChannel(blueExtract.pixels, 2) > avgChannel(blueExtract.pixels, 1) + 25, 'Extracted blue shifted toward green');
+  for (const hex of blueExtract.palette) {
+    const [r, g, b] = hexToRgb(hex);
+    assert(b > r + 15 && b > g + 8, `Extracted blue stop ${hex} drifted out of blue family`);
+    assert(hex !== '#000000' && hex !== '#ffffff', `Extracted stop ${hex} collapsed to pure black/white`);
+  }
+  const darkLab = rgbToOklab(...hexToRgb(blueExtract.palette[0]));
+  const darkLitLab = rgbToOklab(...hexToRgb(blueLiteral.palette[0]));
+  assert(darkLab[2] < -0.05 && darkLab[1] >= darkLitLab[1] - 0.015, 'Dark blue shifted greenish instead of cooler indigo');
+
+  // 1b. paletteMode: "extract" on neutral gray and cool slate stays neutral (never chocolate brown or yellow).
+  const plasterPreset = presets.find(p => p.id === 'plaster');
+  const neutralGray = scan((x, y) => Math.round(70 + 130 * (0.5 + 0.5 * Math.sin((x + y) * Math.PI / 32))));
+  for (const hueShift of [0, 50, 100]) {
+    const grayOut = stylize(neutralGray, null, { ...plasterPreset, size: n, simplify: 0, relief: 0, dither: 0, strokes: 0, ink: 0, volume: 0, paletteMode: 'extract', hueShift });
+    for (const hex of grayOut.palette) {
+      const [r, g, b] = hexToRgb(hex);
+      assert(Math.max(Math.abs(r - g), Math.abs(g - b), Math.abs(r - b)) <= 2, `Neutral gray drifted to ${hex} at hueShift=${hueShift}`);
+    }
+  }
+  const coolSlate = scan(x => {
+    const t = x / n;
+    return [Math.round(76 + 80 * t), Math.round(80 + 82 * t), Math.round(86 + 86 * t), 255];
+  });
+  const slateOut = stylize(coolSlate, null, { ...plasterPreset, size: n, simplify: 0, relief: 0, dither: 0, strokes: 0, ink: 0, volume: 0, paletteMode: 'extract', hueShift: 100 });
+  for (const hex of slateOut.palette) {
+    const [r, g, b] = hexToRgb(hex);
+    assert(b >= r, `Cool slate drifted warm/brown to ${hex}`);
+  }
+
+  // 1c. delightUniform: true preserves chroma/L ratio when delight brightens a dark shaded side.
+  const shadedChroma = scan(x => {
+    // Dark left half vs bright right half of the same blue-indigo material (same C/L ratio).
+    const dark = x < n / 2;
+    return dark ? [30, 52, 118, 255] : [92, 134, 232, 255];
+  });
+  const targetRatio = (() => {
+    const [l1, a1, b1] = rgbToOklab(30, 52, 118);
+    const [l2, a2, b2] = rgbToOklab(92, 134, 232);
+    return 0.5 * (Math.hypot(a1, b1) / l1 + Math.hypot(a2, b2) / l2);
+  })();
+  const meanChromaOverL = pixels => {
+    let sum = 0, cnt = 0;
+    for (let i = 0; i < pixels.length; i += 4) {
+      const [L, a, b] = rgbToOklab(pixels[i], pixels[i + 1], pixels[i + 2]);
+      if (L > 0.05) { sum += Math.hypot(a, b) / L; cnt++; }
+    }
+    return sum / cnt;
+  };
+  const delBase = { ...plasterPreset, size: n, simplify: 0, relief: 0, dither: 0, calm: 0, strokes: 0, ink: 0, volume: 0, delight: 90, paletteMode: 'extract', hueShift: 0 };
+  const delLegacy = stylize(shadedChroma, null, { ...delBase, delightUniform: false });
+  const delUniform = stylize(shadedChroma, null, { ...delBase, delightUniform: true });
+  // Measure chroma/L on the dark half specifically (where delight applies gain > 1).
+  const leftRatio = pixels => {
+    let sum = 0, cnt = 0;
+    for (let y = 0; y < n; y++) for (let x = 4; x < n / 2 - 4; x++) {
+      const p = (y * n + x) * 4;
+      const [L, a, b] = rgbToOklab(pixels[p], pixels[p + 1], pixels[p + 2]);
+      sum += Math.hypot(a, b) / L; cnt++;
+    }
+    return sum / cnt;
+  };
+  const darkInputRatio = (() => { const [L, a, b] = rgbToOklab(30, 52, 118); return Math.hypot(a, b) / L; })();
+  const errUniform = Math.abs(leftRatio(delUniform.pixels) - darkInputRatio);
+  const errLegacy = Math.abs(leftRatio(delLegacy.pixels) - darkInputRatio);
+  assert(errUniform < errLegacy && Math.abs(meanChromaOverL(delUniform.pixels) - targetRatio) < 0.06,
+    `delightUniform did not preserve C/L ratio (uniform err=${errUniform.toFixed(4)} vs legacy err=${errLegacy.toFixed(4)})`);
+  pass('paletteMode extract preserves blue, keeps neutral/slate grays unshifted, and delightUniform preserves C/L');
+
+  // 2. splitMode: "kmeans2" in 3 edge cases:
+  const metalPreset = presets.find(p => p.id === 'metal'); // 12 colors, splitAt 6
+  const stonePreset = presets.find(p => p.id === 'stone');
+  const metalBase = { ...metalPreset, size: n, simplify: 0, relief: 0, dither: 0, calm: 0, delight: 0, strokes: 0, ink: 0, volume: 0, grout: 0, ao: 0 };
+
+  // (a) 1 homogeneous material (red metal plate): falls back to single ramp using the full palette.
+  const redPlate = scan((x, y) => {
+    const t = 0.5 + 0.45 * Math.sin(x * Math.PI / 16) * Math.cos(y * Math.PI / 16);
+    return [Math.round(130 + 80 * t), Math.round(35 + 25 * t), Math.round(30 + 20 * t), 255];
+  });
+  const redLegacy = stylize(redPlate, null, { ...metalBase, splitMode: 'legacy' }).indices;
+  const redKmeans = stylize(redPlate, null, { ...metalBase, splitMode: 'kmeans2' }).indices;
+  const redSingle = stylize(redPlate, null, { ...metalBase, splitMode: 'single' }).indices;
+  const legacyInSecond = redLegacy.filter(v => v >= 6).length / redLegacy.length;
+  assert(legacyInSecond > 0.95, 'Expected legacy metal to misclassify homogeneous red plate as rust');
+  assert.deepEqual(redKmeans, redSingle, 'Homogeneous material did not fall back to single ramp in kmeans2');
+  assert(redKmeans.some(v => v < 6) && redKmeans.some(v => v >= 6), 'Fallback single ramp did not span full palette');
+
+  // (b) 2 well-separated materials: 80/20 AND 95/5, no blowout to cream (no value*2.7+0.15).
+  for (const [label, cutX] of [['80/20', Math.round(n * 0.8)], ['95/5', Math.round(n * 0.95)]]) {
+    const twoMat = scan((x, y) => {
+      const shade = 0.5 + 0.45 * Math.sin(y * Math.PI / 16);
+      if (x < cutX) return [Math.round(65 + 70 * shade), Math.round(78 + 75 * shade), Math.round(92 + 80 * shade), 255];
+      return [Math.round(135 + 85 * shade), Math.round(58 + 50 * shade), Math.round(22 + 20 * shade), 255];
+    });
+    const out = stylize(twoMat, null, { ...metalBase, splitMode: 'kmeans2' }).indices;
+    let majOk = 0, majTot = 0, minOk = 0, minTot = 0, minSum = 0;
+    const minSet = new Set();
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+      const v = out[y * n + x];
+      assert(v >= 0 && v < metalPreset.palette.length, `${label}: out-of-range index ${v}`);
+      if (x < cutX - 1) { majTot++; if (v < 6) majOk++; }
+      else if (x >= cutX + 1) { minTot++; if (v >= 6) minOk++; minSum += v; minSet.add(v); }
+    }
+    assert(majOk / majTot > 0.98 && minOk / minTot > 0.98, `${label}: kmeans2 failed to separate groups cleanly`);
+    const minMean = minSum / minTot;
+    assert(minSet.size >= 3 && minMean > 6.5 && minMean < 10.2, `${label}: minority group blew out (mean=${minMean.toFixed(2)}, tones=${minSet.size})`);
+  }
+
+  // (c) 3 distinct colors: deterministic and strictly within sub-ramp bounds even with odd palette + painting.
+  const threeColors = scan((x, y) => {
+    const shade = 0.5 + 0.4 * Math.sin((x + y) * Math.PI / 16);
+    if (x < n * 0.4) return [Math.round(35 + 50 * shade), Math.round(75 + 70 * shade), Math.round(160 + 70 * shade), 255];
+    if (x < n * 0.75) return [Math.round(40 + 45 * shade), Math.round(130 + 75 * shade), Math.round(48 + 45 * shade), 255];
+    return [Math.round(150 + 75 * shade), Math.round(45 + 40 * shade), Math.round(40 + 35 * shade), 255];
+  });
+  const oddStone = resizePalette(stonePreset, 15);
+  const threeOpts = { ...stonePreset, ...oddStone, size: n, splitMode: 'kmeans2', paletteMode: 'extract', strokes: 85, ink: 65, volume: 75, dither: 60, brush: 70 };
+  const threeA = stylize(threeColors, null, threeOpts);
+  const threeB = stylize(threeColors, null, threeOpts);
+  assert.deepEqual(threeA.indices, threeB.indices, 'kmeans2 on 3 colors was not deterministic');
+  assert.deepEqual(threeA.pixels, threeB.pixels, 'kmeans2 on 3 colors pixels were not deterministic');
+  assert(threeA.indices.every(v => v >= 0 && v < oddStone.palette.length), 'kmeans2 on 3 colors exceeded palette bounds');
+  pass('splitMode kmeans2 handles homogeneous fallback, 80/20 & 95/5 split without blowout, and deterministic 3-color bounds');
+
+  // 3. minSpan: 0.11 on nearly flat image (span ~0.04) vs absent/0 (legacy).
+  const nearlyFlat = scan((x, y) => Math.round(126 + 8 * Math.sin(x * Math.PI / 16) * Math.cos(y * Math.PI / 16)));
+  const flatPalette = Array.from({ length: 16 }, (_, i) => '#' + i.toString(16).repeat(6));
+  const flatBase = { size: n, profile: 'plaster', palette: flatPalette, simplify: 0, relief: 0, dither: 0, calm: 0, delight: 0, strokes: 0, ink: 0, volume: 0 };
+  const flatOmitted = stylize(nearlyFlat, null, flatBase).indices;
+  const flatZero = stylize(nearlyFlat, null, { ...flatBase, minSpan: 0 }).indices;
+  const flatClamped = stylize(nearlyFlat, null, { ...flatBase, minSpan: 0.11 }).indices;
+  assert.deepEqual(flatOmitted, flatZero, 'Explicit minSpan: 0 differed from omitted legacy');
+  const spread = arr => {
+    let lo = 255, hi = 0;
+    for (const v of arr) { if (v < lo) lo = v; if (v > hi) hi = v; }
+    return { lo, hi, width: hi - lo };
+  };
+  const sLeg = spread(flatOmitted), sMin = spread(flatClamped);
+  assert(sLeg.width >= 10 && sMin.lo >= 2 && sMin.hi <= 13 && sMin.width <= sLeg.width * 0.55,
+    `minSpan 0.11 did not cap contrast gain on nearly flat image (legacy=${sLeg.lo}..${sLeg.hi}, minSpan=${sMin.lo}..${sMin.hi})`);
+  pass(`minSpan 0.11 caps contrast on nearly flat surface (${sMin.lo}..${sMin.hi} vs legacy ${sLeg.lo}..${sLeg.hi})`);
+
+  // 4. CLI flags: --palette-mode, --hue-shift, --split-mode, --min-span, --delight-uniform.
+  const dir = await fs.mkdtemp(path.join(tmpdir(), 'texellab-cli-flags-'));
+  try {
+    const inputPath = path.join(dir, 'blue.png');
+    await sharp(Buffer.from(bluePlanks), { raw: { width: w, height: w, channels: 4 } }).png().toFile(inputPath);
+    const exec = promisify(execFile);
+    const run = (...args) => exec(process.execPath, ['pipeline/cli.mjs', '--input', inputPath, '--preset', 'wood', '--size', String(n), '--out', dir, ...args]);
+    for (const bad of [['--palette-mode', 'bad'], ['--hue-shift', '101'], ['--hue-shift', '-1'], ['--split-mode', 'k3'], ['--min-span', '1.5'], ['--min-span', '-0.1']])
+      await assert.rejects(run(...bad), /Invalid/);
+    await run('--palette-mode', 'extract', '--hue-shift', '35', '--split-mode', 'kmeans2', '--min-span', '0.11', '--delight', '55', '--delight-uniform');
+    const saved = JSON.parse(await fs.readFile(path.join(dir, 'recipe.json'), 'utf8'));
+    assert.deepEqual([saved.paletteMode, saved.hueShift, saved.splitMode, saved.minSpan, saved.delightUniform], ['extract', 35, 'kmeans2', 0.11, true]);
+    const png1 = await fs.readFile(path.join(dir, 'illustrated.png'));
+    const gplText = await fs.readFile(path.join(dir, 'palette.gpl'), 'utf8');
+    const gplHexes = gplText.trim().split('\n').slice(4).map(line => '#' + line.trim().split(/\s+/).slice(0, 3).map(v => Number(v).toString(16).padStart(2, '0')).join(''));
+    const checked = await checkPng(png1, { size: n, palette: gplHexes });
+    assert(avgChannel(checked.pixels, 2) > avgChannel(checked.pixels, 0) + 30, 'CLI --palette-mode extract did not preserve blue');
+    await run('--recipe', path.join(dir, 'recipe.json'));
+    assert(png1.equals(await fs.readFile(path.join(dir, 'illustrated.png'))), 'CLI --recipe replay did not match extracted PNG');
+    pass('CLI flags (--palette-mode, --hue-shift, --split-mode, --min-span, --delight-uniform) validate, render, export GPL and replay');
+  } finally { await fs.rm(dir, { recursive: true, force: true }); }
+
+  // 5. Regression: 18/18 baselines (2.0, 2.1, 2.2) + 6/6 presets (2.6) bit-for-bit identical when new fields are absent.
+  for (const version of ['2.0', '2.1', '2.2']) {
+    const baseline = JSON.parse(await fs.readFile(`scripts/baseline-${version}.json`, 'utf8'));
+    assert.equal(baseline.recipes.length, 6);
+    for (const old of baseline.recipes) {
+      const root = `public/materials/${old.id}`;
+      const [rgb, height] = await Promise.all([decodeFile(`${root}/original.jpg`, old), decodeFile(`${root}/height.jpg`, old)]);
+      const out = stylize(rgb, height, old);
+      assert.equal(sha256(out.pixels), baseline.pixels[old.id], `Baseline ${version} ${old.id} RGBA regressed`);
+      assert.equal(sha256(await encodeTile(out.pixels, old)), baseline.png[old.id], `Baseline ${version} ${old.id} PNG regressed`);
+    }
+  }
+  const baseline26 = JSON.parse(await fs.readFile('scripts/baseline-2.6.json', 'utf8'));
+  assert.equal(presets.length, 6);
+  for (const preset of presets) {
+    const root = `public/materials/${preset.id}`;
+    const [rgb, height] = await Promise.all([decodeFile(`${root}/original.jpg`, preset), decodeFile(`${root}/height.jpg`, preset)]);
+    const out = stylize(rgb, height, preset);
+    assert.equal(sha256(out.pixels), baseline26.pixels[preset.id], `Preset 2.6 ${preset.id} RGBA regressed`);
+    assert.equal(sha256(await encodeTile(out.pixels, preset)), baseline26.png[preset.id], `Preset 2.6 ${preset.id} PNG regressed`);
+    const explicit = stylize(rgb, height, { ...preset, paletteMode: 'profile', delightUniform: false, splitMode: 'legacy', minSpan: 0 });
+    assert.deepEqual(explicit.indices, out.indices, `Preset 2.6 ${preset.id} changed with explicit defaults`);
+  }
+  pass('Regression: 18/18 baselines (2.0/2.1/2.2) and 6/6 presets (2.6) are bit-for-bit identical');
+}
 const materials = JSON.parse(await fs.readFile('src/data/materials.json', 'utf8'));
 const baseline22 = JSON.parse(await fs.readFile('scripts/baseline-2.2.json', 'utf8')).recipes;
 const baseKeys = r => {
@@ -39,20 +258,23 @@ const baseKeys = r => {
 };
 const bundled = async (id, file, mime) => `data:${mime};base64,` + (await fs.readFile(`src/assets/materials/${id}/${file}`)).toString('base64');
 const text = bytes => new TextDecoder().decode(bytes);
+const paints = [['Pinceladas', 'strokes'], ['Traço vivo', 'ink'], ['Volume por bloco', 'volume']];
+let browser, page;
+const errors = [];
+const watch = (p, tag = '') => {
+  p.on('pageerror', e => errors.push(tag + e.message));
+  p.on('console', m => { if (m.type() === 'error') errors.push(tag + m.text()); });
+};
+const rgbaRequests = [];
 const slider = (name, p = page) => p.getByRole('slider', { name, exact: true });
 const importRecipe = recipe => page.getByLabel('Arquivo da receita').setInputFiles({
   name: 'recipe.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(recipe)),
 });
-const paints = [['Pinceladas', 'strokes'], ['Traço vivo', 'ink'], ['Volume por bloco', 'volume']];
-const painting = page.getByRole('switch', { name: 'Pintura orgânica' });
 const advanced = async (p = page, open = true) => {
   const details = p.locator('.advanced-settings');
   const isOpen = await details.evaluate(el => el.open);
   if (isOpen !== open) await details.locator('summary').click();
 };
-const countPicker = page.getByLabel('Quantidade de cores');
-const swatches = page.locator('.palette-strip input[type=color]');
-const readPalette = () => swatches.evaluateAll(inputs => inputs.map(input => input.value));
 const resize = async (width, height) => {
   await page.setViewportSize({ width, height });
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
@@ -130,6 +352,22 @@ async function checkCliInputs() {
 
 try {
   const checker = await checkCliInputs();
+  await checkNewRecipeFeatures();
+  if (process.argv.includes('--engine-only')) {
+    console.log(`PASS engine/CLI/regression suite (${results.length} checks)`);
+    process.exit(0);
+  }
+  browser = await chromium.launch();
+  page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
+  watch(page);
+  page.on('request', request => {
+    const { pathname } = new URL(request.url());
+    if (pathname.endsWith('.rgba.gz')) rgbaRequests.push(pathname);
+  });
+  const painting = page.getByRole('switch', { name: 'Pintura orgânica' });
+  const countPicker = page.getByLabel('Quantidade de cores');
+  const swatches = page.locator('.palette-strip input[type=color]');
+  const readPalette = () => swatches.evaluateAll(inputs => inputs.map(input => input.value));
   if (!process.env.BASE_URL) built = await preview({ preview: localServer, logLevel: 'error' });
   await page.goto(process.env.BASE_URL || built.resolvedUrls.local[0]);
   await page.waitForLoadState('networkidle');
@@ -453,10 +691,14 @@ try {
   await page.getByLabel('Arquivo da textura').setInputFiles('public/materials/wood/original.jpg');
   await page.getByLabel('Nome do material').fill('Madeira de teste');
   await page.getByLabel('Perfil de material').selectOption('wood');
+  assert(await page.getByRole('radio', { name: /Extrair da foto/ }).isChecked(), 'ImportDialog did not default to Extrair da foto');
+  assert(await page.getByRole('radio', { name: /Usar paleta do perfil/ }).isVisible(), 'ImportDialog missing profile palette option');
   await page.getByLabel('Aproximar bordas para repetição').check();
   const requestsBeforeUpload = rgbaRequests.length;
   await page.getByRole('button', { name: 'Abrir no laboratório' }).click();
   await page.waitForFunction(() => JSON.parse(localStorage.getItem('texellab.2.materials') || '[]')[0]?.result?.startsWith('data:image/png'), undefined, { timeout: 20000 });
+  const uploadedMeta = await page.evaluate(() => JSON.parse(localStorage.getItem('texellab.2.materials') || '[]')[0]);
+  assert.deepEqual([uploadedMeta.paletteMode, uploadedMeta.delightUniform, uploadedMeta.splitMode, uploadedMeta.minSpan], ['extract', true, 'kmeans2', 0.11]);
   assert.equal(rgbaRequests.length, requestsBeforeUpload, 'A local photo requested a prepared study buffer');
   assert.equal(await page.locator('.material-card').count(), 7);
   assert.equal(await page.locator('.file-name strong').textContent(), 'Madeira de teste');
@@ -471,13 +713,14 @@ try {
     assert.equal(pixels[(i * 256) * 3 + c], pixels[(i * 256 + 255) * 3 + c]);
     assert.equal(pixels[i * 3 + c], pixels[(255 * 256 + i) * 3 + c]);
   }
-  pass('Upload validation, real photo processing, persistent material, and optional matched borders');
+  pass('Upload validation, extract-by-default import options, real photo processing, persistent material, and optional matched borders');
 
   // A material saved by version 2.0 (boolean delight, no 2.1 fields) keeps its stored picture and neutral parameters.
   const legacyWood = JSON.parse(await fs.readFile('scripts/baseline-2.1.json', 'utf8')).recipes.find(m => m.id === 'wood');
   await page.evaluate(wood => {
     const [m] = JSON.parse(localStorage.getItem('texellab.2.materials'));
-    for (const key of ['zoom', 'cropX', 'cropY', 'calm', 'grain', 'grainAxis', 'grout', 'brush', 'ao', 'strokes', 'ink', 'volume']) delete m[key];
+    for (const key of ['zoom', 'cropX', 'cropY', 'calm', 'grain', 'grainAxis', 'grout', 'brush', 'ao', 'strokes', 'ink', 'volume',
+      'paletteMode', 'hueShift', 'delightUniform', 'splitMode', 'minSpan', 'extractedPalette']) delete m[key];
     localStorage.setItem('texellab.2.materials', JSON.stringify([{ ...m, id: 'local-legacy', name: 'Legado 2.0', delight: true, seamless: false }]));
     localStorage.setItem('texellab.2.recipes', JSON.stringify({ wood, plaster: { profile: 'plaster', size: 256, simplify: 70, relief: 27, dither: 12, palette: ['#484238', '#645647', '#817357', '#9e906a', '#b4a781', '#c7bf99', '#dad0af', '#e9e0c6'], seamless: false, delight: false } }));
   }, legacyWood);
@@ -577,4 +820,4 @@ try {
 
   assert.deepEqual(errors, []); pass('No browser runtime or console errors');
   await fs.writeFile('artifacts/ui-tests.json', JSON.stringify({ passed: results.length, tests: results, errors }, null, 2));
-} finally { await browser.close(); await built?.close(); }
+} finally { await browser?.close(); await built?.close(); }

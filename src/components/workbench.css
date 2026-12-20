@@ -130,6 +130,16 @@
 .advanced-settings[open] summary > svg:last-child { transform: rotate(180deg); }
 .advanced-settings[open] summary, .advanced-settings summary:hover { color: var(--lime); }
 .advanced-settings .inspector-section { padding-bottom: 15px; row-gap: 11px; animation: enter .25s ease-out both; }
+.inspector-section .span-full { grid-column: 1 / -1; }
+.import-options { margin: 10px 0 12px; border: 1px solid #353d2e; border-radius: 5px; background: #171a14; padding: 0 12px; }
+.import-options summary { display: flex; align-items: center; gap: 7px; padding: 9px 0; cursor: pointer; list-style: none; font-size: 12px; font-weight: 500; color: #b9c3ae; }
+.import-options summary::-webkit-details-marker { display: none; }
+.import-options summary > svg:last-child { margin-left: auto; transition: transform .2s; }
+.import-options[open] summary > svg:last-child { transform: rotate(180deg); }
+.import-options[open] summary, .import-options summary:hover { color: var(--lime); }
+.import-options-body { display: flex; flex-direction: column; gap: 11px; padding: 4px 0 12px; border-top: 1px solid #2b3226; }
+.import-options-body .form-field { margin: 0; }
+.import-options-body .checkbox-row { margin: 0; }
 .recipe-input { padding-bottom: 12px; }
 .recipe-input label { position: relative; cursor: pointer; }
 .recipe-input label:focus-within { outline: 2px solid var(--lime); outline-offset: 3px; }

@@ -5,4 +5,4 @@ export interface RenderJob { source: string; height: string | null; recipe: Engi
 export function decode(source: string, recipe: EngineRecipe, size: number): Promise<Uint8ClampedArray>
 export function loadPreparedRgba(url: string, size: number): Promise<Uint8ClampedArray>
 
-export function renderTexture(job: RenderJob): Promise<{ blob: Blob; colors: number }>
+export function renderTexture(job: RenderJob): Promise<{ blob: Blob; colors: number; palette: string[] }>
