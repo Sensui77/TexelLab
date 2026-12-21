@@ -64,6 +64,8 @@
 .field-stack { font-size: 13px; gap: 7px; }
 .field-stack .select-wrap select { padding-block: 7px; font-size: 12px; }
 .field-stack .segmented button { min-height: 28px; font-size: 12px; }
+.style-field .text-button { color: var(--muted); font-size: 11px; }
+.style-field .text-button:hover { color: var(--lime); }
 .paint-controls {
   display: grid;
   gap: clamp(9px, 1.2vh, 13px);

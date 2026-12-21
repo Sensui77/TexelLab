@@ -2,7 +2,7 @@ import sharp from 'sharp';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { stylize, gpl, cropRect, isPalette, resizePalette, normalizeRecipe, ENGINE_VERSION } from './engine.mjs';
+import { stylize, gpl, cropRect, isPalette, resizePalette, normalizeRecipe, artStylePatch, ENGINE_VERSION } from './engine.mjs';
 import { resampleLinearRgba } from './resample.mjs';
 
 // Decodes at twice the output size. Zoom 2 and 4 cut a sub-block of the source first.
@@ -66,12 +66,15 @@ node cli.mjs --input photo.jpg [--preset brick|stone|wood|tile|metal|plaster] [-
   --brick-tone-mode legacy|balanced   equilíbrio foto/altura no perfil brick
   --oklab-palette-resize    redimensiona a paleta em OKLab (padrão: sRGB legado)
   --smooth-noise            usa curva quintic de Perlin no ruído periódico
+  --style quake|bof3|warcraft3   aplica um estilo sem trocar o modo de paleta
   --simplify 0..100         tamanho das formas (Kuwahara)
+  --kuwahara-mode legacy|soft4   quadrante vencedor ou média ponderada (padrão: legacy)
   --calm 0..100             zona morta: achata o que é calmo antes do filtro
   --grain 0..100            alonga a janela no eixo dos veios
   --grain-axis auto|x|y|local   eixo global ou tangente local às bordas
   --relief 0..100           luz nas quinas do mapa de altura
   --ao 0..100               oclusão ambiental suave nas concavidades
+  --edge-wear 0..100        realça quinas convexas com mapa de altura (padrão: 0)
   --grout 0..100            encaixe de borda e linha fina de rejunte
   --strokes 0..100          pinceladas curvas, da base larga aos acentos finos
   --ink 0..100              traço vivo com pressão variável nas bordas
@@ -80,6 +83,8 @@ node cli.mjs --input photo.jpg [--preset brick|stone|wood|tile|metal|plaster] [-
   --brush 0..100            mistura Bayer e carvão na faixa de dithering
   --colors 8..16            redimensiona a rampa mantendo os extremos
   --palette "#rrggbb,..."   define 8 a 16 cores em ordem, separadas por vírgula
+  --piece-variation 0..100  varia o croma por peça em brick/stone/wood (padrão: 0)
+  --piece-variation-ramps 2|4   rampas irmãs, até 2x/4x as cores no PNG (padrão: 4)
   --seamless / --no-seamless   ativa ou desativa a costura das bordas
   --recipe recipe.json      aplica uma receita exportada`;
 
@@ -95,6 +100,29 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       : presets.find(p => p.id === saved?.profile) ?? presets[0];
     if (!base) throw Error('Unknown preset. Run --help.');
     const recipe = saved ? { ...base, ...normalizeRecipe({}), ...saved } : { ...base };
+    if (args.includes('--palette-mode')) {
+      const mode = get('--palette-mode');
+      if (!['profile', 'extract'].includes(mode)) throw Error('Invalid --palette-mode');
+      recipe.paletteMode = mode;
+    }
+    // Individual flags override the shortcut; palette mode is its input, not an override.
+    if (args.includes('--style')) Object.assign(recipe, artStylePatch(recipe, get('--style')));
+    for (const [flag, key] of [['--edge-wear', 'edgeWear'], ['--piece-variation', 'pieceVariation']]) {
+      if (!args.includes(flag)) continue;
+      const raw = get(flag), value = raw?.trim() ? Number(raw) : NaN;
+      if (!Number.isFinite(value) || value < 0 || value > 100) throw Error(`Invalid ${flag}: expected 0 to 100.`);
+      recipe[key] = value;
+    }
+    if (args.includes('--piece-variation-ramps')) {
+      const count = Number(get('--piece-variation-ramps'));
+      if (count !== 2 && count !== 4) throw Error('Invalid --piece-variation-ramps: expected 2 or 4.');
+      recipe.pieceVariationRamps = count;
+    }
+    if (args.includes('--kuwahara-mode')) {
+      const mode = get('--kuwahara-mode');
+      if (mode !== 'legacy' && mode !== 'soft4') throw Error('Invalid --kuwahara-mode: expected legacy or soft4.');
+      recipe.kuwaharaMode = mode;
+    }
     const amounts = ['simplify', 'dither', 'relief', 'calm', 'grain', 'grout', 'brush', 'ao', 'strokes', 'ink', 'volume'];
     for (const key of ['size', 'zoom', ...amounts])
       if (args.includes('--' + key)) recipe[key] = Number(get('--' + key));
@@ -136,11 +164,6 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     if (args.includes('--colors') || args.includes('--palette')) {
       const count = args.includes('--colors') ? Number(get('--colors')) : recipe.palette.length;
       Object.assign(recipe, resizePalette(recipe, count));
-    }
-    if (args.includes('--palette-mode')) {
-      const mode = get('--palette-mode');
-      if (!['profile', 'extract'].includes(mode)) throw Error('Invalid --palette-mode');
-      recipe.paletteMode = mode;
     }
     if (args.includes('--hue-shift')) {
       const raw = get('--hue-shift');

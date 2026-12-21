@@ -13,6 +13,26 @@ const fraction = v => { const x = v == null ? NaN : Number(v); return Number.isF
 const splitRamp = profile => profile === 'metal' || profile === 'stone';
 const LIGHT_X = 0.56, LIGHT_Y = 0.83; // Magnitudes for a light at the top left.
 
+export const supportsPieceVariation = profile => profile === 'brick' || profile === 'stone' || profile === 'wood';
+
+export function artStylePatch({ profile, paletteMode }, style) {
+  const extract = paletteMode === 'extract';
+  switch (style) {
+    case 'quake': return {
+      ink: 48, dither: 14, kuwaharaMode: 'soft4', heightPolarity: 'auto', unifiedLight: true,
+      edgeWear: 15, pieceVariation: 0, ...(extract && { hueShift: 25 }),
+    };
+    case 'bof3': return { ink: 32, dither: 0, kuwaharaMode: 'legacy', edgeWear: 0, pieceVariation: 0 };
+    case 'warcraft3': return {
+      ink: 42, dither: 8, kuwaharaMode: 'soft4', heightPolarity: 'auto', unifiedLight: true,
+      flatBrickFallback: true, seamlessMode: 'periodic', brickToneMode: 'balanced', smoothNoise: true,
+      edgeWear: 45, pieceVariation: profile === 'wood' ? 25 : 40, pieceVariationRamps: 4,
+      ...(extract && { hueShift: 65 }),
+    };
+    default: throw Error('Invalid --style: expected quake, bof3 or warcraft3.');
+  }
+}
+
 // Fills defaults. `delight: true` from 2.0 recipes equals 55.
 export function normalizeRecipe(recipe) {
   const cut = recipe.splitAt, rest = recipe.palette?.length - cut;
@@ -47,6 +67,10 @@ export function normalizeRecipe(recipe) {
     brickToneMode,
     oklabPaletteResize: recipe.oklabPaletteResize === true,
     smoothNoise: recipe.smoothNoise === true,
+    edgeWear: percent(recipe.edgeWear),
+    pieceVariation: percent(recipe.pieceVariation),
+    pieceVariationRamps: recipe.pieceVariationRamps === 2 ? 2 : 4,
+    kuwaharaMode: recipe.kuwaharaMode === 'soft4' ? 'soft4' : 'legacy',
   };
 }
 
@@ -189,6 +213,23 @@ function oklabToHex(L, a, b) {
     rgbLin = oklabToLinearRgb(lc, ac * lo, bc * lo);
   }
   return '#' + rgbLin.map(v => linearToSrgbByte(v).toString(16).padStart(2, '0')).join('');
+}
+
+// Shift chroma at fixed lightness, including on neutral stone. Keep shadows and
+// highlights in the same family by easing the shift near black and white.
+function sisterPalette(palette, count, amount, profile) {
+  const strength = amount / 100 * (profile === 'wood' ? 0.78 : 1);
+  const labs = palette.map(hex => rgbToOklab(...rgb(hex)));
+  const warm = [], cool = [], muted = [];
+  for (const [l, a, b] of labs) {
+    const t = strength * smoothstep(0, 0.32, Math.min(l, 1 - l));
+    warm.push(oklabToHex(l, a + 0.018 * t, b + 0.040 * t));
+    if (count === 2) continue;
+    cool.push(oklabToHex(l, a - 0.012 * t, b - 0.038 * t));
+    const ash = 1 - smoothstep(0, 0.035, Math.hypot(a, b));
+    muted.push(oklabToHex(l, a * (1 - 0.46 * t) + 0.006 * ash * t, b * (1 - 0.46 * t) + 0.008 * ash * t));
+  }
+  return [...palette, ...warm, ...cool, ...muted];
 }
 
 const H_COOL = -1.48; // ~ -85 deg in OKLab (indigo-blue; prevents dark blues from shifting teal/green)
@@ -376,36 +417,47 @@ function down2(input, n) {
 // Integral images make four chroma-aware Kuwahara windows constant-cost per pixel.
 // The windows are rx by ry: equal radii give the classic square quadrants,
 // a long radius along the fiber turns blotches into veins.
-function simplifyPlanes(channels, n, rx, ry, fidelity) {
+const kuwaharaWeight = score => 1 / (0.0004 + Math.max(0, score)) ** 2;
+
+function simplifyPlanes(channels, n, rx, ry, fidelity, soft4) {
   const sx = n + 2 * rx + 1, sy = n + 2 * ry + 1;
-  const sums = Array.from({ length: 4 }, () => new Float64Array(sx * sy));
+  const [srcL, srcA, srcB] = channels;
+  const [sumL, sumA, sumB, sumSq] = Array.from({ length: 4 }, () => new Float64Array(sx * sy));
   for (let y = 1; y < sy; y++) {
     const row = ((y - 1 - ry + n) % n) * n;
     let s0 = 0, s1 = 0, s2 = 0, s3 = 0;
     for (let x = 1; x < sx; x++) {
       const p = row + (x - 1 - rx + n) % n, i = y * sx + x;
-      const l = channels[0][p], a = channels[1][p], b = channels[2][p];
+      const l = srcL[p], a = srcA[p], b = srcB[p];
       s0 += l; s1 += a; s2 += b; s3 += l * l + a * a + b * b;
-      sums[0][i] = sums[0][i - sx] + s0;
-      sums[1][i] = sums[1][i - sx] + s1;
-      sums[2][i] = sums[2][i - sx] + s2;
-      sums[3][i] = sums[3][i - sx] + s3;
+      sumL[i] = sumL[i - sx] + s0;
+      sumA[i] = sumA[i - sx] + s1;
+      sumB[i] = sumB[i - sx] + s2;
+      sumSq[i] = sumSq[i - sx] + s3;
     }
   }
   const out = channels.map(() => new Float32Array(n * n));
+  const [outL, outA, outB] = out;
   const wx = rx + 1, wy = ry + 1, den = 1 / (wx * wy), offsets = [0, rx, ry * sx, ry * sx + rx];
   for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
     const pixel = y * n + x;
-    let best = Infinity;
-    for (const off of offsets) {
-      const tl = y * sx + x + off, tr = tl + wx, bl = tl + wy * sx, br = bl + wx;
-      const avg = k => (sums[k][br] - sums[k][bl] - sums[k][tr] + sums[k][tl]) * den;
-      const l = avg(0), a = avg(1), b = avg(2);
+    const centerL = srcL[pixel], centerA = srcA[pixel], centerB = srcB[pixel];
+    let best = Infinity, sum = 0, sl = 0, sa = 0, sb = 0;
+    for (let q = 0; q < 4; q++) {
+      const tl = y * sx + x + offsets[q], tr = tl + wx, bl = tl + wy * sx, br = bl + wx;
+      const l = (sumL[br] - sumL[bl] - sumL[tr] + sumL[tl]) * den;
+      const a = (sumA[br] - sumA[bl] - sumA[tr] + sumA[tl]) * den;
+      const b = (sumB[br] - sumB[bl] - sumB[tr] + sumB[tl]) * den;
+      const sq = (sumSq[br] - sumSq[bl] - sumSq[tr] + sumSq[tl]) * den;
       // A center-color penalty keeps a narrow painted motif from borrowing its background.
-      const delta = (l - channels[0][pixel]) ** 2 + (a - channels[1][pixel]) ** 2 + (b - channels[2][pixel]) ** 2;
-      const v = avg(3) - l * l - a * a - b * b + fidelity * delta;
-      if (v < best) { best = v; out[0][pixel] = l; out[1][pixel] = a; out[2][pixel] = b; }
+      const delta = (l - centerL) ** 2 + (a - centerA) ** 2 + (b - centerB) ** 2;
+      const v = sq - l * l - a * a - b * b + fidelity * delta;
+      if (soft4) {
+        const weight = kuwaharaWeight(v);
+        sum += weight; sl += l * weight; sa += a * weight; sb += b * weight;
+      } else if (v < best) { best = v; outL[pixel] = l; outA[pixel] = a; outB[pixel] = b; }
     }
+    if (soft4) { outL[pixel] = sl / sum; outA[pixel] = sa / sum; outB[pixel] = sb / sum; }
   }
   return out;
 }
@@ -452,7 +504,7 @@ function tangents(planes, n) {
 
 // For rotated quadrants, integrate a 2x2 footprint at each tap on the 2x source.
 // Bound the tap count even at 512 px; the axis-aligned path still uses integral images.
-function localKuwahara(planes, n, radius, strength, fidelity, flow) {
+function localKuwahara(planes, n, radius, strength, fidelity, flow, soft4) {
   const w = 2 * n, mask = w - 1;
   const [L, A, B] = planes.map(p => {
     const samples = new Float32Array(w * w);
@@ -469,7 +521,7 @@ function localKuwahara(planes, n, radius, strength, fidelity, flow) {
     const along = radius * (1 + 4 * stretch), across = Math.max(1, radius * (1 - 0.8 * stretch));
     const nu = Math.min(12, Math.round(along)), nv = Math.min(6, Math.round(across));
     const den = 1 / ((nu + 1) * (nv + 1));
-    let best = Infinity;
+    let best = Infinity, sum = 0, sl = 0, sa = 0, sb = 0;
     for (let q = 0; q < 4; q++) {
       const du = (q & 1 ? -along : along) / nu, dv = (q & 2 ? -across : across) / nv;
       let l = 0, a = 0, b = 0, sum2 = 0;
@@ -482,8 +534,12 @@ function localKuwahara(planes, n, radius, strength, fidelity, flow) {
       l *= den; a *= den; b *= den;
       const delta = (l - L[center]) ** 2 + (a - A[center]) ** 2 + (b - B[center]) ** 2;
       const score = sum2 * den - l * l - a * a - b * b + fidelity * delta;
-      if (score < best) { best = score; out[0][i] = l; out[1][i] = a; out[2][i] = b; }
+      if (soft4) {
+        const weight = kuwaharaWeight(score);
+        sum += weight; sl += l * weight; sa += a * weight; sb += b * weight;
+      } else if (score < best) { best = score; out[0][i] = l; out[1][i] = a; out[2][i] = b; }
     }
+    if (soft4) { out[0][i] = sl / sum; out[1][i] = sa / sum; out[2][i] = sb / sum; }
   }
   return out;
 }
@@ -527,15 +583,32 @@ function charcoalMask(n, flow, painting = false, smoothNoise = false) {
   };
 }
 
-// Positive curvature at a medium scale, feathered across the shoulders of a hollow.
-function ambientOcclusion(height, n, span) {
+// Both sides of the same curvature estimate: soft AO in hollows and a
+// directional wear highlight on convex shoulders. Read unclipped heights.
+function curvatureMasks(height, n, span, ao, wear, unifiedLight) {
   const radius = Math.max(3, Math.round(n / 28));
   const near = blur(blur(height, n, 1), n, Math.max(1, Math.round(radius / 5)));
   const surround = blur(blur(near, n, radius), n, radius);
-  // Use unclipped heights: a small pit can fall entirely below the relief percentile.
-  const scale = Math.max(4 / 255, span);
-  for (let i = 0; i < near.length; i++) near[i] = smoothstep(0.01, 0.4, (surround[i] - near[i]) / scale);
-  return blur(near, n, Math.max(1, Math.round(radius / 3)));
+  let highlight = null, shadow = null;
+  if (wear) {
+    const scale = Math.max(0.04, span), mask = n - 1;
+    highlight = new Float32Array(near.length);
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+      const i = y * n + x;
+      const convex = smoothstep(0.012, 0.24, (near[i] - surround[i]) / scale);
+      if (!convex) continue;
+      const dx = near[y * n + ((x + 1) & mask)] - near[y * n + ((x - 1) & mask)];
+      const dy = near[((y + 1) & mask) * n + x] - near[((y - 1) & mask) * n + x];
+      const light = unifiedLight ? LIGHT_X * dx + LIGHT_Y * dy : dx + dy;
+      highlight[i] = convex * (0.30 + 0.70 * smoothstep(-0.10, 0.34, light / scale));
+    }
+  }
+  if (ao) {
+    const scale = Math.max(4 / 255, span);
+    for (let i = 0; i < near.length; i++) near[i] = smoothstep(0.01, 0.4, (surround[i] - near[i]) / scale);
+    shadow = blur(near, n, Math.max(1, Math.round(radius / 3)));
+  }
+  return { shadow, highlight };
 }
 
 // Dead zone. A periodic bilateral grid (x, y, lightness) finds the regional dominant color
@@ -946,14 +1019,19 @@ function brightMortar(guide, n) {
 
 // Flood the faces between recesses, across tile boundaries. Unwrapped coordinates
 // give each piece its own center, even when half of it is on the opposite edge.
-function shadeBlocks(surface, strength, profile, hasElevation, hspan) {
-  const { n, guide, band, groups, tops, joints, resolvedHeight, unifiedLight } = surface;
+function shadeBlocks(surface, strength, profile, hasElevation, hspan, rampCount) {
+  const { n, band, groups, tops, joints, resolvedHeight, unifiedLight } = surface;
+  let { guide } = surface;
   const total = n * n, mask = n - 1;
   const flatHeight = hasElevation && hspan < 0.04;
   const dx = [-1, 1, 0, 0], dy = [0, 0, -1, 1];
   const at = (x, y) => (y & mask) * n + (x & mask);
   const label = new Int32Array(total), xPos = new Int16Array(total), yPos = new Int16Array(total);
   const queue = new Int32Array(total), rim = new Int32Array(total), distance = new Uint16Array(total);
+  const flipGuide = () => {
+    if (!strength) guide = guide.slice(); // Pigment alone must not change the guide used by painting.
+    for (let i = 0; i < total; i++) guide[i] = 1 - guide[i];
+  };
 
   if (flatHeight) {
     // Nearly flat height maps (e.g. glazed tiles): segment regions by step edges and joints.
@@ -966,7 +1044,7 @@ function shadeBlocks(surface, strength, profile, hasElevation, hspan) {
     }
   } else {
     const mortar = !hasElevation && profile === 'brick' && brightMortar(guide, n);
-    if (mortar) for (let i = 0; i < total; i++) guide[i] = 1 - guide[i];
+    if (mortar) flipGuide();
     const local = blur(guide, n, Math.max(3, Math.round(n / 24)));
     const fgPos = new Uint8Array(total), fgNeg = new Uint8Array(total);
     for (let i = 0; i < total; i++) {
@@ -975,21 +1053,22 @@ function shadeBlocks(surface, strength, profile, hasElevation, hspan) {
       if (guide[i] <= local[i] + 0.075) fgNeg[i] = 1;
     }
     const invertedWeb = !resolvedHeight && !mortar && hasWeb(fgPos, n) && !hasWeb(fgNeg, n);
-    if (invertedWeb) for (let i = 0; i < total; i++) guide[i] = 1 - guide[i];
+    if (invertedWeb) flipGuide();
     const fg = invertedWeb ? fgNeg : fgPos;
     for (let i = 0; i < total; i++) {
       if (!fg[i]) label[i] = -1;
-      if (mortar) {
+      if (strength && mortar) {
         const face = smoothstep(0.06, 0.37, guide[i]);
         band[i] += strength * (tops[0] * (0.045 + face * (0.72 - 0.32 * guide[i])) - band[i]);
-      } else if (hasElevation && profile === 'stone' && groups[i] === 0) {
+      } else if (strength && hasElevation && profile === 'stone' && groups[i] === 0) {
         band[i] += strength * 0.58 * (tops[0] * (0.07 + 0.83 * guide[i]) - band[i]);
       }
     }
   }
 
   const tints = [0], blockSizes = [0];
-  const accent = new Float32Array(total).fill(1);
+  const accent = strength ? new Float32Array(total).fill(1) : null;
+  const ramps = rampCount ? [] : null;
   const slopeX = unifiedLight ? LIGHT_X : 0.58, slopeY = unifiedLight ? LIGHT_Y : 0.82;
   const bounceX = unifiedLight ? LIGHT_X : 0.28, bounceY = unifiedLight ? LIGHT_Y : 0.96;
   let nextId = 0;
@@ -1055,7 +1134,10 @@ function shadeBlocks(surface, strength, profile, hasElevation, hspan) {
             Math.imul(rx, 0x27d4eb2f) ^ Math.imul(ry, 0x165667b1) ^ Math.imul(Math.round(rawMean * 64), 0x45d9f3b);
     h = Math.imul(h ^ (h >>> 16), 0x7feb352d);
     h = Math.imul(h ^ (h >>> 15), 0x846ca68b);
-    const tint = (((h ^ (h >>> 16)) >>> 0) / 4294967296 - 0.5) * 0.14;
+    const pigment = (h ^ (h >>> 16)) >>> 0;
+    if (ramps) ramps[id] = pigment & (rampCount - 1);
+    if (!strength) continue;
+    const tint = (pigment / 4294967296 - 0.5) * 0.14;
     let ha = Math.imul(h ^ 0x517cc1b7, 0x27d4eb2f);
     ha = Math.imul(ha ^ (ha >>> 15), 0x85ebca6b);
     const uAccent = ((ha ^ (ha >>> 16)) >>> 0) / 4294967296;
@@ -1083,9 +1165,12 @@ function shadeBlocks(surface, strength, profile, hasElevation, hspan) {
       band[i] = clamp(band[i] + strength * (light * top + 0.27 * (mean - band[i])), 0, top);
     }
   }
-  surface.blocks = label;
-  surface.blockSizes = blockSizes;
-  surface.accent = accent;
+  if (strength) {
+    surface.blocks = label;
+    surface.blockSizes = blockSizes;
+    surface.accent = accent;
+  }
+  return ramps ? { label, ramps } : null;
 }
 
 // Each mark has one pigment pickup, a pair of curved half-paths and a tapered
@@ -1730,7 +1815,8 @@ export function stylize(rgba, heightRgba, input) {
   const recipe = normalizeRecipe(input);
   const { size: n, profile, palette, simplify, relief, dither, delight, calm, grain, grout, brush, ao, seamless } = recipe;
   const { heightPolarity, unifiedLight, flatBrickFallback, seamlessMode, paintingMode,
-    paletteMode, hueShift, delightUniform, splitMode, minSpan, brickToneMode, smoothNoise } = recipe;
+    paletteMode, hueShift, delightUniform, splitMode, minSpan, brickToneMode, smoothNoise,
+    edgeWear, pieceVariation, pieceVariationRamps, kuwaharaMode } = recipe;
   if (![64, 128, 256, 512].includes(n) || rgba.length !== n * n * 16) throw Error('Invalid input dimensions');
   if (heightRgba && heightRgba.length !== rgba.length) throw Error('Invalid height dimensions');
   if (!isPalette(palette)) throw Error('Invalid palette');
@@ -1785,10 +1871,12 @@ export function stylize(rgba, heightRgba, input) {
   const fidelity = profile === 'tile' ? 0.85 : 0.12;
   const local = grain > 0 && recipe.grainAxis === 'local', charcoal = brush > 0 && dither > 0;
   const painting = paintingMode === 'on' || (paintingMode === 'auto' && (recipe.strokes > 0 || recipe.ink > 0 || recipe.volume > 0));
+  const varyPieces = pieceVariation > 0 && supportsPieceVariation(profile);
+  const soft4 = kuwaharaMode === 'soft4', legacySeam = seamless && seamlessMode === 'legacy';
   const flow = local || charcoal || (painting && recipe.strokes > 0) ? tangents(planes, n) : null;
   let axis = null;
   if (local) {
-    planes = localKuwahara(planes, n, radius, grain / 100, fidelity, flow);
+    planes = localKuwahara(planes, n, radius, grain / 100, fidelity, flow, soft4);
   } else {
     let rx = radius, ry = radius;
     if (grain > 0) {
@@ -1798,7 +1886,7 @@ export function stylize(rgba, heightRgba, input) {
       const short = Math.max(1, Math.round(radius * (1 - (woodPaint ? 0.38 : 0.8) * grain / 100)));
       if (axis === 'x') { rx = long; ry = short; } else { rx = short; ry = long; }
     }
-    planes = simplifyPlanes(planes, w, rx, ry, fidelity).map(p => down2(p, n));
+    planes = simplifyPlanes(planes, w, rx, ry, fidelity, soft4).map(p => down2(p, n));
   }
 
   const [L, A, B] = planes, total = n * n;
@@ -1817,8 +1905,9 @@ export function stylize(rgba, heightRgba, input) {
     for (let i = 0; i < total; i++) height[i] = 1 - height[i];
     [hlo, hspan] = range(height, 0.035, 0.965);
   }
-  const guide = painting ? paintGuide(L, height, mapped, profile, lo, span, hlo, hspan, n, resolvedHeight, brickToneMode) : null;
-  const shadow = ao > 0 ? ambientOcclusion(height, n, hspan) : null;
+  const guide = painting || varyPieces ? paintGuide(L, height, mapped, profile, lo, span, hlo, hspan, n, resolvedHeight, brickToneMode) : null;
+  const wear = edgeWear > 0 && mapped && height.some(h => h !== height[0]);
+  const { shadow, highlight } = ao > 0 || wear ? curvatureMasks(height, n, hspan, ao > 0, wear, unifiedLight) : {};
   for (let i = 0; i < total; i++) height[i] = clamp((height[i] - hlo) / hspan);
   const pureHeight = painting && mapped && hspan >= 0.04 && recipe.volume > 0
     ? (!resolvedHeight && isInvertedElevation(height, n, lightAt) ? height.map(h => 1 - h) : height) : null;
@@ -1915,22 +2004,27 @@ export function stylize(rgba, heightRgba, input) {
       indices[i] = groups[i] + Math.round(band[i]);
     }
   }
-  if (painting) {
-    if (recipe.ink > 0 && !joints) joints = new Uint8Array(total);
-    if (split) cleanSubRampMask(groups, band, n, levels, tops, joints, profile);
+  let pieceMap = null;
+  if (painting || varyPieces) {
+    if (painting && recipe.ink > 0 && !joints) joints = new Uint8Array(total);
+    if (painting && split) cleanSubRampMask(groups, band, n, levels, tops, joints, profile);
     const surface = { n, guide, band, groups, tops, joints, resolvedHeight, unifiedLight, blocks: null, blockSizes: null, accent: null };
-    if (recipe.volume > 0) shadeBlocks(surface, recipe.volume / 100, profile, mapped, hspan);
-    const base = recipe.strokes > 0 || (recipe.ink > 0 && Boolean(pureHeight)) ? band.slice() : band;
-    if (recipe.strokes > 0) {
-      paintStrokes(surface, base, planes, flow, recipe.strokes / 100, axis, grain, profile, smoothNoise);
-      if (split) overpaintBoundaries(surface, base, flow, recipe.strokes / 100, profile, levels, smoothNoise);
-    }
-    if (recipe.volume > 0 && pureHeight) castShadows(surface, pureHeight, recipe.volume / 100);
-    if (recipe.ink > 0) drawInk(surface, base, recipe.ink / 100, profile, smoothNoise);
-    if (joints && profile !== 'stone' && profile !== 'metal' && profile !== 'wood') thinJointCorners(surface);
-    for (let i = 0; i < total; i++) {
-      band[i] = clamp(band[i], 0, tops[groups[i]]);
-      indices[i] = groups[i] + Math.round(band[i]);
+    const volume = painting ? recipe.volume / 100 : 0;
+    if (volume > 0 || varyPieces)
+      pieceMap = shadeBlocks(surface, volume, profile, mapped, hspan, varyPieces ? pieceVariationRamps : 0);
+    if (painting) {
+      const base = recipe.strokes > 0 || (recipe.ink > 0 && Boolean(pureHeight)) ? band.slice() : band;
+      if (recipe.strokes > 0) {
+        paintStrokes(surface, base, planes, flow, recipe.strokes / 100, axis, grain, profile, smoothNoise);
+        if (split) overpaintBoundaries(surface, base, flow, recipe.strokes / 100, profile, levels, smoothNoise);
+      }
+      if (volume > 0 && pureHeight) castShadows(surface, pureHeight, volume);
+      if (recipe.ink > 0) drawInk(surface, base, recipe.ink / 100, profile, smoothNoise);
+      if (joints && profile !== 'stone' && profile !== 'metal' && profile !== 'wood') thinJointCorners(surface);
+      for (let i = 0; i < total; i++) {
+        band[i] = clamp(band[i], 0, tops[groups[i]]);
+        indices[i] = groups[i] + Math.round(band[i]);
+      }
     }
   }
   // Clean isolated clusters before dithering, never erase the intentional hatch.
@@ -2012,6 +2106,23 @@ export function stylize(rgba, heightRgba, input) {
     }
     smoothStepCorners(clean, indices, band, groups, tops, joints, n, profile);
   }
+  const lockedJoint = i => {
+    if (!joints) return false;
+    if (joints[i] === 2) return true;
+    // Legacy stitching copies the first row/column onto the last. Protect joints at both ends.
+    return legacySeam && ((i % n === 0 && joints[i + n - 1] === 2) ||
+      (i < n && joints[i + n * (n - 1)] === 2) || (i === 0 && joints[total - 1] === 2));
+  };
+  if (highlight) {
+    const strength = edgeWear / 100;
+    // Do not undo cluster repairs or feed the highlight back into joint detection.
+    for (let i = 0; i < total; i++) {
+      if (!highlight[i] || clean[i] !== indices[i] || lockedJoint(i)) continue;
+      const group = groups[i], top = tops[group];
+      band[i] += highlight[i] * strength * Math.min(0.30 * top, top - band[i]);
+      clean[i] = indices[i] = group + Math.round(band[i]);
+    }
+  }
   const width = dither / 100 * 0.48;
   if (width > 0) {
     const preDither = painting && bristles ? clean.slice() : null;
@@ -2046,10 +2157,6 @@ export function stylize(rgba, heightRgba, input) {
     }
     if (painting && bristles) clusterCharcoalDither(clean, preDither, inDither, band, groups, tops, joints, flow, n, brush / 100);
   }
-  if (seamless && seamlessMode === 'legacy') {
-    for (let y = 0; y < n; y++) clean[y * n + n - 1] = clean[y * n];
-    clean.set(clean.slice(0, n), (n - 1) * n);
-  }
   let activePalette = palette;
   if (paletteMode === 'extract') {
     if (split) {
@@ -2064,6 +2171,19 @@ export function stylize(rgba, heightRgba, input) {
     } else {
       activePalette = extractGroupRamp(L, A, B, groups, 0, palette.length, lo, span, hueShift);
     }
+  }
+  if (pieceMap?.ramps.some(ramp => ramp > 0)) {
+    const stride = activePalette.length;
+    activePalette = sisterPalette(activePalette, pieceVariationRamps, pieceVariation, profile);
+    // Offsets are applied after all tone selection, preserving sub-ramps and dithering.
+    for (let i = 0; i < total; i++) {
+      const ramp = pieceMap.ramps[pieceMap.label[i]];
+      if (ramp && !lockedJoint(i)) clean[i] += ramp * stride;
+    }
+  }
+  if (legacySeam) {
+    for (let y = 0; y < n; y++) clean[y * n + n - 1] = clean[y * n];
+    clean.set(clean.slice(0, n), (n - 1) * n);
   }
   const colors = activePalette.map(rgb);
   const pixels = new Uint8ClampedArray(total * 4), used = new Set();

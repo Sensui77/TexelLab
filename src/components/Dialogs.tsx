@@ -23,7 +23,7 @@ export function ExportDialog({ material, recipe, result, colors, activePalette, 
   }
   return <Modal title="Exportar textura" eyebrow="OUTPUT / EXPORTAÇÃO" onClose={onClose}>
     <div className="export-summary"><img src={result} alt="Resultado a exportar" className="pixelated" /><div><strong>{material.name}</strong>
-      <p>{recipe.size} × {recipe.size} px <span>/</span> {colors} de {recipe.palette.length} cores{recipe.zoom > 1 && <> <span>/</span> recorte {recipe.zoom}×</>}</p></div></div>
+      <p>{recipe.size} × {recipe.size} px <span>/</span> {colors} de {activePalette?.length ?? recipe.palette.length} cores{recipe.zoom > 1 && <> <span>/</span> recorte {recipe.zoom}×</>}</p></div></div>
     <div className="format-list" role="radiogroup" aria-label="Formato de exportação">{formats.map(({ id, title, note, icon: Icon, ext }) => <label key={id} className={`format-option ${kind === id ? 'chosen' : ''}`}>
       <input type="radio" name="format" value={id} checked={kind === id} onChange={() => setKind(id)} /><Icon size={19} /><span><strong>{title}</strong><small>{note}</small></span><span className="format-ext">{ext}</span></label>)}</div>
     {error && <p className="error-message" role="alert">{error}</p>}

@@ -13,6 +13,7 @@ node cli.mjs --input pedra.jpg --preset stone --size 256 --colors 16 --dither 0 
 node cli.mjs --input azulejo.jpg --preset tile --zoom 4 --size 128 --calm 50 --grout 70 --out azulejo
 node cli.mjs --input reboco.jpg --preset plaster --calm 60 --delight 40 --out parede
 node cli.mjs --input tabuas.jpg --preset wood --grain 85 --grain-axis y --seamless --out madeira
+node cli.mjs --input tijolo.jpg --height altura.jpg --preset brick --style warcraft3 --piece-variation-ramps 2 --out pintado
 node cli.mjs --input original.jpg --height height.jpg --recipe recipe.json --out reproducao
 ```
 
@@ -36,9 +37,11 @@ O mapa de altura é opcional e deve estar alinhado ao albedo. Sem ele, o relevo 
 | `linearDownsample` | `--linear-downsample` | sim/não | Reduz cor e altura por média de área em luz linear, convertendo de volta a sRGB para o motor. Ausente ou `false` mantém a redução legada. |
 | `calm` | `--calm` | 0..100 | Zona morta: limiar de 0 a 0,10 em OKLab abaixo do qual a superfície é achatada. |
 | `simplify` | `--simplify` | 0..100 | Raio do Kuwahara. |
+| `kuwaharaMode` | `--kuwahara-mode` | legacy/soft4 | `"legacy"` (padrão) escolhe o melhor quadrante. `"soft4"` combina as quatro médias para suavizar empates. |
 | `grain`, `grainAxis` | `--grain`, `--grain-axis` | 0..100, auto/x/y/local | Janela até 5× mais longa na fibra. Local acompanha a tangente de cada borda. |
 | `relief` | `--relief` | 0..100 | Luz nas quinas do mapa de altura. |
 | `ao` | `--ao` | 0..100 | Sombra macia nas concavidades, independente de relevo e rejunte. |
+| `edgeWear` | `--edge-wear` | 0..100 | Realce suave de quinas convexas, reforçado no lado iluminado. Padrão 0. Só atua com altura real não plana; não altera linhas sólidas nem cruza sub-rampas. |
 | `grout` | `--grout` | 0..100 | Linha de rejunte e encaixe de borda. |
 | `strokes` | `--strokes` | 0..100 | Pinceladas curvas em duas escalas. Deposita pigmento inclusive com dithering em zero. |
 | `ink` | `--ink` | 0..100 | Traço vivo: tinta de pressão e largura variáveis, com luz interrompida na quina. |
@@ -46,10 +49,22 @@ O mapa de altura é opcional e deve estar alinhado ao albedo. Sem ele, o relevo 
 | `dither` | `--dither` | 0..100 | Largura da transição tramada entre tons vizinhos. Em zero, desliga também o carvão. |
 | `brush` | `--brush` | 0..100 | Mistura do limiar Bayer (0) com a máscara de cerdas secas (100). |
 | `palette` | `--colors` ou `--palette` | 8..16 | Redimensiona a rampa ou recebe as cores `#rrggbb` em ordem, separadas por vírgula e entre aspas. |
+| `pieceVariation` | `--piece-variation` | 0..100 | Varia o croma das peças em `brick`, `stone` e `wood`. Padrão 0. Usa a segmentação do volume mesmo se o controle de volume estiver zerado. |
+| `pieceVariationRamps` | `--piece-variation-ramps` | 2/4 | `2`: base + quente. `4` (padrão): base, quente, fria e apagada. Com variação ativa, PNG e GPL podem usar até 2× ou 4× as cores da rampa base. |
 | `splitAt` | automático | 0 ou índice | Início da segunda sub-rampa, contando do zero. Ao editar pedra ou metal, o Inspector e o CLI gravam o índice para aproveitar também a última cor de uma paleta ímpar. Ausente ou zero mantém as duas metades truncadas da 2.1. |
 | `seamless` | `--seamless` / `--no-seamless` | sim/não | Aproxima as bordas opostas em uma faixa de 6% e, no modo legado, iguala os pixels extremos. Desligado nos seis estudos porque as entradas 1K CC0 (e o recorte 4× centralizado do azulejo) já repetem perfeitamente sem borrar as bordas. |
 
 Para reproduzir uma receita, use `--recipe` e os arquivos de origem correspondentes. Os parâmetros explícitos da linha de comando têm prioridade. Em `paintingMode: "auto"` (o padrão), `strokes`, `ink` e `volume` todos ausentes ou em zero não executam os passes de pintura. Para a 2.0, 2.1 e 2.2, use o JSON da época: campos ausentes não herdam valores do preset atual. `grainAxis: "local"` só atua se `grain` for positivo.
+
+### Atalhos de estilo
+
+`--style quake|bof3|warcraft3` aplica somente os ajustes abaixo, sobre o preset ou `--recipe`. Flags individuais substituem os valores do atalho. O `paletteMode` atual permanece intacto, e o JSON exportado guarda os ajustes finais sem depender de `--style` para reprodução.
+
+| Estilo | Ajustes |
+| --- | --- |
+| `quake` | `ink: 48`, `dither: 14`, Kuwahara `soft4`, polaridade `auto`, luz unificada, `edgeWear: 15`, `pieceVariation: 0`. Em `extract`, `hueShift: 25`. |
+| `bof3` | `ink: 32`, `dither: 0`, Kuwahara `legacy`, `edgeWear: 0`, `pieceVariation: 0`. Ideal para traços finos e azulejos de 128 px. |
+| `warcraft3` | `ink: 42`, `dither: 8`, Kuwahara `soft4`, polaridade `auto`, luz unificada, `flatBrickFallback`, costura em modo `periodic`, tom de tijolo `balanced` e `smoothNoise`. `edgeWear: 45`, `pieceVariation: 40` (25 em madeira), 4 rampas irmãs e `hueShift: 65` em `extract`. Não liga a costura se `seamless` estiver desligado. |
 
 ### Opções no JSON
 
@@ -70,6 +85,10 @@ Acrescente estes campos a uma receita existente e abra o arquivo na interface ou
 | `brickToneMode` | `"legacy"` | Em `"balanced"`, quando `profile === "brick"` e o mapa de altura não é plano (`hspan >= 0.04`), combina a foto simplificada com o relevo local para preservar faces rasas e manter o rejunte legível. `flatBrickFallback` continua ativo para mapas planos. |
 | `oklabPaletteResize` | `false` | Em `true`, insere/remove degraus da paleta em OKLab (distância euclidiana e média linear em `L, a, b`) com clamp radial de croma seguro em sRGB gamut. |
 | `smoothNoise` | `false` | Em `true`, usa interpolação quintic de Perlin no ruído de valor periódico mantendo a mesma semente, periodicidade e determinismo, sem alterar a detecção de direção por tensor de estrutura. |
+| `edgeWear` | `0` | Usa o lado convexo da curvatura da oclusão, depois de resolver `heightPolarity` e `flatBrickFallback`. O ganho segue a direção do relevo (`unifiedLight`) e não altera o rejunte nem os pixels corrigidos pela limpeza. |
+| `pieceVariation` | `0` | Aplica deslocamentos suaves em `(a, b)` de OKLab à rampa fixa ou extraída, com `L` constante antes da conversão para sRGB. É mais discreto em `wood` e não depende de croma inicial para distinguir pedra cinza. Ignorado em `metal`, `plaster` e `tile`. |
+| `pieceVariationRamps` | `4` | A rampa por peça usa o mesmo hash geométrico desembrulhado do volume; não depende da posição do bloco no tile. A receita guarda só a paleta base, e a GPL inclui as rampas geradas para a edição. |
+| `kuwaharaMode` | `"legacy"` | Sem novas amostras, `"soft4"` calcula a média com peso `1 / (0.0004 + max(0, custo))²` para cada janela. Usa exatamente o mesmo custo e a mesma orientação do modo legado, inclusive em veios locais. |
 
 ## Etapas
 
@@ -104,6 +123,8 @@ No Godot, use filtro Nearest, mipmaps desativados para a escala pixel-perfect pr
 Para outros recortes ou tamanhos, fotos importadas ou quando o RGBA preparado não está disponível, a entrada é decodificada com Canvas. A redução legada do Canvas não é idêntica à do Sharp. Com `linearDownsample: true`, ambos decodificam sem reduzir e depois usam o mesmo `resample.mjs`; diferenças de decodificação ou entre as fontes JPEG e WebP ainda podem afetar os pixels.
 
 Em **Ajustes avançados > Carregar receita JSON**, abra o arquivo de uma edição do mesmo perfil de material. Receitas antigas com 4 a 7 tons preservam as cores originais. Para redimensionar uma paleta, escolha de 8 a 16 tons. Nos estudos incluídos, a correspondência exata com uma receita de referência recupera o PNG verificado sem nova reamostragem.
+
+Em **Parâmetros > Direção de arte**, aplique Quake, Breath of Fire III ou Warcraft III sem trocar o modo de paleta. **Desfazer estilo** volta ao ajuste anterior ao último atalho; **Restaurar** volta aos valores do material.
 
 ## Verificação
 

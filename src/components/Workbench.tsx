@@ -1,6 +1,6 @@
 import { useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react'
 import { ArrowLeftRight, Check, ChevronDown, ChevronLeft, ChevronRight, Columns2, Download, Expand, FileImage, FileJson, Grid3X3, Image as ImageIcon, LoaderCircle, LocateFixed, MoveHorizontal, MoveVertical, Paintbrush, RotateCcw, Scan, Settings2, SlidersHorizontal, Spline } from 'lucide-react'
-import { resizePalette } from '../../pipeline/engine.mjs'
+import { artStylePatch, resizePalette, supportsPieceVariation, type ArtStyle, type KuwaharaMode } from '../../pipeline/engine.mjs'
 import type { BrickToneMode, GrainAxis, Material, PaletteMode, Recipe, SplitMode, View } from '../types'
 import { presets, references } from '../data/materials'
 import { openRecipe } from '../lib/files'
@@ -142,6 +142,12 @@ const axes: { id: GrainAxis; title: string; icon?: typeof MoveHorizontal; label?
   { id: 'local', title: 'Veios locais', icon: Spline, label: 'Local' },
 ]
 
+const artStyles = [
+  { id: 'quake', title: 'Quake (sombrio)' },
+  { id: 'bof3', title: 'Breath of Fire III (pixel limpo)' },
+  { id: 'warcraft3', title: 'Warcraft III (pintado)' },
+] as const
+
 function PaletteField({ recipe, displayPalette, onChange }: { recipe: Recipe; displayPalette?: string[]; onChange: (patch: Partial<Recipe>) => void }) {
   const shown = displayPalette && displayPalette.length === recipe.palette.length ? displayPalette : recipe.palette
   const { splitAt } = recipe
@@ -188,13 +194,21 @@ export function Inspector({ material, recipe, displayPalette, busy, onChange, on
   material: Material; recipe: Recipe; displayPalette?: string[]; busy: boolean; onChange: (r: Recipe) => void; onReset: () => void; onExport: () => void
   notify: (text: string) => void
 }) {
+  const [styleUndo, setStyleUndo] = useState<Record<string, Recipe | undefined>>({})
+  const beforeStyle = styleUndo[material.id]
   const set = (patch: Partial<Recipe>) => onChange({ ...recipe, ...patch })
+  const clearStyle = () => setStyleUndo(last => ({ ...last, [material.id]: undefined }))
+  function applyStyle(style: ArtStyle) {
+    setStyleUndo(last => ({ ...last, [material.id]: recipe }))
+    set(artStylePatch(recipe, style))
+    notify(`Estilo aplicado: ${artStyles.find(s => s.id === style)?.title}.`)
+  }
   const hasSplitProfile = recipe.profile === 'stone' || recipe.profile === 'metal'
   const minSpanValue = recipe.minSpan ?? 0
   const hueShiftValue = recipe.hueShift ?? 50
   return <aside className="inspector panel" aria-label="Parâmetros da textura">
     <div className="panel-bar"><h2><SlidersHorizontal size={17} />Parâmetros</h2>
-      <button className="reset-button" onClick={onReset} title="Restaurar parâmetros do material" aria-label="Restaurar parâmetros"><RotateCcw size={14} />Restaurar</button></div>
+      <button className="reset-button" onClick={() => { clearStyle(); onReset() }} title="Restaurar parâmetros do material" aria-label="Restaurar parâmetros"><RotateCcw size={14} />Restaurar</button></div>
     <div className="inspector-body">
       <div className="inspector-section" role="group" aria-label="Entrada">
         <label className="field-stack"><span>Resolução</span><span className="select-wrap"><select aria-label="Resolução de saída" value={recipe.size} onChange={e => set({ size: Number(e.target.value) })}>
@@ -203,6 +217,17 @@ export function Inspector({ material, recipe, displayPalette, busy, onChange, on
           <div className="segmented" role="group" aria-label="Recorte do tile">{[1, 2, 4].map(z => <button key={z} type="button" aria-pressed={recipe.zoom === z}
             aria-label={`Recorte ${z}×`} onClick={() => set({ zoom: z })}>{z}×</button>)}</div></div>
         {recipe.zoom > 1 && <CropField image={material.original} recipe={recipe} onChange={(cropX, cropY) => set({ cropX, cropY })} />}
+        <div className="field-stack span-full style-field">
+          <div className="field-heading"><label htmlFor="art-style">Direção de arte</label>
+            {beforeStyle && <button type="button" className="text-button" onClick={() => {
+              onChange(beforeStyle); clearStyle(); notify('Parâmetros anteriores ao estilo restaurados.')
+            }}>Desfazer estilo</button>}</div>
+          <span className="select-wrap"><select id="art-style" value="" title="Aplica o estilo sobre o material atual, sem trocar o modo de paleta"
+            onChange={e => applyStyle(e.target.value as ArtStyle)}>
+            <option value="" disabled>Aplicar um estilo</option>
+            {artStyles.map(({ id, title }) => <option key={id} value={id}>{title}</option>)}
+          </select><ChevronDown size={12} /></span>
+        </div>
       </div>
       <PaintControls material={material} recipe={recipe} onChange={set} />
       <details className="advanced-settings">
@@ -212,6 +237,11 @@ export function Inspector({ material, recipe, displayPalette, busy, onChange, on
           <RangeField name="Delight" value={recipe.delight} onChange={delight => set({ delight })} hint="Uniformiza variações amplas de brilho, para que um tijolo mais escuro ou uma mancha não carimbe o mosaico. Acima de 55% o raio também encurta." />
           <RangeField name="Zona morta" value={recipe.calm} onChange={calm => set({ calm })} hint="Achata o que é calmo: diferenças de cor e de altura abaixo do limiar colapsam na cor dominante antes do filtro." />
           <RangeField name="Simplificação" value={recipe.simplify} onChange={simplify => set({ simplify })} hint="Agrupa a superfície em formas maiores sem apagar as bordas de cor." />
+          <label className="field-stack span-full"><span>Kuwahara</span><span className="select-wrap"><select aria-label="Modo Kuwahara" value={recipe.kuwaharaMode ?? 'legacy'}
+            onChange={e => set({ kuwaharaMode: e.target.value as KuwaharaMode })}>
+            <option value="legacy">Legado (quadrante vencedor)</option>
+            <option value="soft4">Suave (4 quadrantes ponderados)</option>
+          </select><ChevronDown size={12} /></span></label>
           <RangeField name="Veios" value={recipe.grain} onChange={grain => set({ grain })} hint="Alonga a pincelada. Acima de zero, escolha um eixo fixo, automático ou local." />
           {recipe.grain > 0 && <div className="field-row"><span>Eixo dos veios</span>
             <div className="segmented axes" role="group" aria-label="Eixo dos veios">{axes.map(({ id, title, icon: Icon, label }) => <button key={id} type="button"
@@ -222,6 +252,7 @@ export function Inspector({ material, recipe, displayPalette, busy, onChange, on
           <h3 className="section-label">Acabamento</h3>
           <RangeField name="Relevo" value={recipe.relief} onChange={relief => set({ relief })} hint="Controla a luz direcional nas quinas do material." />
           <RangeField name="Oclusão ambiental" label="Oclusão (AO)" value={recipe.ao} onChange={ao => set({ ao })} hint="Escurece suavemente as cavidades pela altura ou luminosidade, sem traçar linhas." />
+          <RangeField name="Desgaste de aresta" value={recipe.edgeWear ?? 0} onChange={edgeWear => set({ edgeWear })} hint="Realça quinas convexas voltadas para a luz. Só atua com um mapa de altura não plano e preserva o rejunte." />
           <RangeField name="Dithering" value={recipe.dither} onChange={dither => set({ dither })} hint="Alarga a faixa de transição entre tons vizinhos onde atuam o Bayer e o carvão." />
           <RangeField name="Brush Carvão" value={recipe.brush} onChange={brush => set({ brush })} hint="Substitui a trama Bayer por cerdas secas ao longo das bordas. A largura da faixa depende do Dithering." />
           {recipe.dither === 0 && recipe.brush > 0 && <p className="brush-hint">Aumente o Dithering para ver o carvão. As pinceladas funcionam sem ele.</p>}
@@ -251,6 +282,16 @@ export function Inspector({ material, recipe, displayPalette, busy, onChange, on
             <label className="check-field" title="Escala L, a e b proporcionalmente em OKLab durante o Delight, preservando a saturação relativa.">
               <input type="checkbox" checked={recipe.delightUniform === true} onChange={e => set({ delightUniform: e.target.checked })} /><span>Delight uniforme</span></label>
           </>}
+          {supportsPieceVariation(recipe.profile) && <>
+            <div className="span-full"><RangeField name="Variação por peça" value={recipe.pieceVariation ?? 0} onChange={pieceVariation => set({ pieceVariation })}
+              hint="Alterna rampas de croma em OKLab entre as peças, sem mudar seus tons de luz e sombra." /></div>
+            <label className="field-stack span-full"><span>Rampas irmãs</span><span className="select-wrap"><select value={recipe.pieceVariationRamps ?? 4} aria-describedby="sister-ramp-hint"
+              onChange={e => set({ pieceVariationRamps: e.target.value === '2' ? 2 : 4 })}>
+              <option value="2">2 (compacto)</option>
+              <option value="4">4 (base, quente, fria e apagada)</option>
+            </select><ChevronDown size={12} /></span></label>
+            <p id="sister-ramp-hint" className="brush-hint span-full">Com variação ativa, o PNG pode ter até 2× ou 4× mais cores.</p>
+          </>}
           {hasSplitProfile && <label className="field-stack span-full"><span>Sub-rampas</span><span className="select-wrap"><select aria-label="Modo de sub-rampas" value={recipe.splitMode ?? 'legacy'}
             onChange={e => set({ splitMode: e.target.value as SplitMode })}>
             <option value="legacy">Limiar legado</option>
@@ -265,7 +306,7 @@ export function Inspector({ material, recipe, displayPalette, busy, onChange, on
           <label className="check-field" title="Ao mudar a quantidade de cores (8–16), mede distância e interpola degraus em OKLab com clamp seguro em sRGB gamut.">
             <input type="checkbox" checked={recipe.oklabPaletteResize === true} onChange={e => set({ oklabPaletteResize: e.target.checked })} /><span>Redimensionar paleta em OKLab</span></label>
         </div>
-        <RecipeInput key={material.id} material={material} onApply={next => { onChange(next); notify('Receita aplicada ao material.') }} />
+        <RecipeInput key={material.id} material={material} onApply={next => { clearStyle(); onChange(next); notify('Receita aplicada ao material.') }} />
       </details>
       <PaletteField recipe={recipe} displayPalette={displayPalette} onChange={set} />
       <button className="button button-primary export-button" onClick={onExport} disabled={busy}>{busy ? <LoaderCircle size={16} className="spin" /> : <Download size={16} />}{busy ? 'Processando…' : 'Exportar textura'}</button>

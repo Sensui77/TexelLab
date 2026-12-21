@@ -54,6 +54,22 @@ Acrescente os campos desejados ao `recipe.json` exportado. Abra-o em **Ajustes a
 | `brickToneMode` | `"balanced"` equilibra o tom simplificado da foto com a estrutura do mapa de altura no perfil `brick` não plano, evitando esmagar blocos rasos para tons próximos de zero e mantendo o rejunte legível. `flatBrickFallback` segue valendo quando `P96.5 - P3.5 < 0.04`. No CLI: `--brick-tone-mode`. | `"legacy"` |
 | `oklabPaletteResize` | `true` redimensiona rampas de 8 a 16 cores interpolando e medindo distâncias em OKLab, com clamp seguro em sRGB gamut (sem NaN ou queda de luminância). No CLI: `--oklab-palette-resize`. | `false`: sRGB legado. |
 | `smoothNoise` | `true` aplica o polinômio quintic de Perlin (`6t⁵ − 15t⁴ + 10t³`) no ruído periódico (pressão, deriva, deformação e carvão), removendo vincos da grade sem afetar a detecção de direção em áreas de alto gradiente. No CLI: `--smooth-noise`. | `false`: bilinear legado. |
+| `edgeWear` | `0..100` clareia quinas convexas de um mapa de altura real, com mais força no lado voltado à luz. Respeita polaridade, fallback de tijolo, sub-rampas e linhas de rejunte. No CLI: `--edge-wear`. | `0` |
+| `pieceVariation` | `0..100` varia o croma em OKLab entre peças de `brick`, `stone` ou `wood`, inclusive em pedra cinza. Usa os blocos do volume mesmo que o volume esteja desligado. No CLI: `--piece-variation`. | `0` |
+| `pieceVariationRamps` | `2` usa base + quente; `4` usa base, quente, fria e apagada. No CLI: `--piece-variation-ramps`. | `4` |
+| `kuwaharaMode` | `"soft4"` mistura os mesmos quatro quadrantes por custo, reduzindo ilhas quando há empate. `"legacy"` preserva melhor padrões geométricos finos, como o azulejo de 128 px. No CLI: `--kuwahara-mode`. | `"legacy"` |
+
+## Direção de arte
+
+Em **Parâmetros > Direção de arte**, escolha **Quake** para um traço sombrio, **Breath of Fire III** para pixel art nítida ou **Warcraft III** para formas pintadas e peças com variação de cor. O atalho ajusta o material atual sem trocar a origem da paleta. **Desfazer estilo** recupera os parâmetros imediatamente anteriores ao último atalho; **Restaurar** volta aos do material. Os três atalhos não mudam os presets publicados.
+
+Os novos controles estão em **Ajustes avançados**. As rampas irmãs podem aumentar para até 2× ou 4× o total de cores do PNG e da paleta GPL. Para um orçamento de cores menor, escolha duas rampas ou deixe a variação em zero. O editor e a receita JSON continuam usando apenas a rampa base.
+
+```sh
+node pipeline/cli.mjs --input public/materials/brick/original.jpg --height public/materials/brick/height.jpg --preset brick --style warcraft3 --piece-variation-ramps 2 --out resultado
+```
+
+No CLI, `--style quake|bof3|warcraft3` aplica o atalho sobre o preset ou o JSON carregado. Flags individuais prevalecem sobre o atalho. O JSON exportado já guarda os valores finais, então pode ser reaberto sem `--style`.
 
 ## Acabamento da 2.2
 
@@ -130,6 +146,6 @@ O smoke test abre e encerra os servidores locais de prévia e desenvolvimento. P
 
 Os testes conferem as três bases históricas e os hashes RGBA/PNG dos seis presets renderizados pelo motor original da 2.6 (`scripts/baseline-2.6.json`), além do CLI, do determinismo, das rampas, das bordas e de cada pixel das nove cópias. O relatório registra `sha256Rgba` dos pixels decodificados, `sha256Png` do `illustrated.png` publicado e `sha256PngCli` da codificação atual do CLI. `painting` conta os índices que mudam ao desligar cada efeito isoladamente.
 
-As regressões das opções verificam a polaridade de pedra, a orientação da luz, tijolo com altura sintética 128, o azulejo raso, a emenda sem duplicação e a mudança de 0% para 1% de pinceladas em madeira. O smoke test confere a validação de Delight, a luminância de um xadrez sintético, a paridade das edições com o CLI e a consistência do relatório. Também percorre a UI, a importação/exportação, a persistência, cinco larguras de tela e a página aberta do disco. A avaliação artística continua visual.
+As regressões das opções verificam a polaridade de pedra, a orientação da luz, tijolo com altura sintética 128, o azulejo raso, a emenda sem duplicação e a mudança de 0% para 1% de pinceladas em madeira. O smoke test confere também o desgaste convexo sem alterar o rejunte, as rampas irmãs, o Kuwahara periódico e os três atalhos do CLI, registrando o tempo em ms. Os testes de navegador cobrem a paridade com o CLI, a importação/exportação, a persistência, cinco larguras de tela e a página aberta do disco. A avaliação artística continua visual.
 
 Materiais: cinco scans CC0 do Poly Haven e um material cerâmico procedural CC0 da TextureCan. As licenças das fontes estão em `src/assets/fonts/licenses/`.

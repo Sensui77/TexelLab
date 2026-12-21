@@ -17,6 +17,157 @@ let built;
 await fs.mkdir('artifacts', { recursive: true });
 const results = [];
 const pass = (name) => { results.push(name); console.log('PASS', name); };
+const artDefaults = { edgeWear: 0, pieceVariation: 0, pieceVariationRamps: 4, kuwaharaMode: 'legacy' };
+
+async function checkArtDirection(scan, n) {
+  const palette = Array.from({ length: 16 }, (_, i) => '#' + i.toString(16).repeat(6));
+  const base = { profile: 'plaster', size: n, palette, relief: 0, simplify: 0, dither: 0, seamlessMode: 'periodic' };
+  const run = (rgb, height, options) => stylize(rgb, height, { ...base, ...options });
+  const flat = scan(() => 128);
+  const ridge = t => t >= 12 && t < 40 ? 205 : 55;
+  const ridgeX = scan(x => ridge(x));
+  const wear = { edgeWear: 100, heightPolarity: 'normal', unifiedLight: true };
+  const matte = run(flat, ridgeX, {}).indices, worn = run(flat, ridgeX, wear).indices;
+  const row = 22 * n;
+  assert(worn[row + 13] > worn[row + 38] && worn[row + 38] > matte[row + 38], 'Lit convex shoulders did not brighten more than the lee side');
+  for (const x of [10, 25, 41]) assert.equal(worn[row + x], matte[row + x], 'Wear changed a concave or flat pixel');
+  assert(worn.every((tone, i) => tone >= matte[i]), 'Wear darkened a tone');
+  const ridgeY = scan((_, y) => ridge(y));
+  const brightness = indices => indices.reduce((sum, tone) => sum + tone, 0);
+  assert(brightness(run(flat, ridgeY, wear).indices) > brightness(worn), 'Wear ignored the Y-biased unified light');
+  const legacyWear = { ...wear, unifiedLight: false };
+  assert.equal(brightness(run(flat, ridgeX, legacyWear).indices), brightness(run(flat, ridgeY, legacyWear).indices));
+  assert.deepEqual(run(flat, scan(x => 255 - ridge(x)), { ...wear, heightPolarity: 'inverted' }).indices, worn);
+  for (const height of [flat, null]) assert.deepEqual(run(ridgeX, height, wear), run(ridgeX, height, {}));
+  const shallowBrick = scan(x => x >= 12 && x < 13 ? 210 : 128);
+  const fallback = { ...wear, profile: 'brick', flatBrickFallback: true };
+  assert.deepEqual(run(ridgeX, shallowBrick, fallback), run(ridgeX, null, fallback), 'Wear ignored the flat-brick fallback');
+
+  const notch = scan(x => x < 7 ? 25 : x >= 13 && x < 14 ? 105 : 220);
+  const bare = run(notch, ridgeX, {}).indices, bareWorn = run(notch, ridgeX, wear).indices;
+  const joint = run(notch, ridgeX, { grout: 100 }).indices;
+  const jointWorn = run(notch, ridgeX, { ...wear, grout: 100 }).indices;
+  assert(bareWorn[row + 13] > bare[row + 13], 'Fixture does not put the joint on a convex shoulder');
+  for (let y = 0; y < n; y++) {
+    const i = y * n + 13;
+    assert.equal(joint[i], 0, 'Expected a solid one-pixel joint');
+    assert.equal(jointWorn[i], joint[i], 'Wear lifted the protected joint');
+  }
+  const moss = scan((_, y) => y < n / 2 ? [48, 83, 33, 255] : [155, 150, 140, 255]);
+  const split = { profile: 'stone', palette: palette.slice(0, 15), splitAt: 7, volume: 60 };
+  const mossBase = run(moss, ridgeX, { ...split, ...wear, edgeWear: 0 }).indices;
+  const mossWorn = run(moss, ridgeX, { ...split, ...wear }).indices;
+  assert(mossWorn.some((tone, i) => tone > mossBase[i]));
+  assert(mossWorn.every((tone, i) => (tone < 7) === (mossBase[i] < 7) && tone < 15), 'Wear escaped an odd sub-ramp');
+  pass('Convex edge wear follows the light and height polarity without lifting flat surfaces, locked joints or another sub-ramp');
+
+  const piece = (x, y) => {
+    const i = Math.floor(x / 16) + 4 * Math.floor(y / 16), u = x % 16, v = y % 16;
+    return u >= 2 && u < 11 + i % 5 && v >= 2 && v < 12 + (i * 3) % 4 ? 1 + i : 0;
+  };
+  const color = (x, y) => piece(x, y) ? 120 + piece(x, y) * 6 : 71;
+  const height = (x, y) => piece(x, y) ? 140 + piece(x, y) * 5 : 31;
+  const dx = 11, dy = 19;
+  const shift = fn => scan((x, y) => fn((x + dx) % n, (y + dy) % n));
+  const shiftedIndex = i => ((Math.floor(i / n) + dy) % n) * n + (i % n + dx) % n;
+  const grayPieces = scan(color), heights = scan(height);
+  const modular = { pieceVariation: 100, heightPolarity: 'normal', splitMode: 'single' };
+  for (const profile of ['brick', 'stone', 'wood']) for (const volume of [0, 60]) {
+    const recipe = { ...modular, profile, volume };
+    const neutral = run(grayPieces, heights, { ...recipe, pieceVariation: 0 });
+    for (const pieceVariationRamps of [2, 4]) {
+      const options = { ...recipe, pieceVariationRamps };
+      const varied = run(grayPieces, heights, options);
+      assert.deepEqual(varied, run(grayPieces, heights, options), `${profile}: unstable per-piece pigments`);
+      const shifted = run(shift(color), shift(height), options);
+      assert.deepEqual(shifted.palette, varied.palette);
+      assert(shifted.indices.every((value, i) => value === varied.indices[shiftedIndex(i)]), `${profile}: a wrapped piece changed pigment`);
+      assert.equal(varied.palette.length, palette.length * pieceVariationRamps);
+      assert.deepEqual(varied.palette.slice(0, palette.length), palette);
+      assert.equal(new Set(varied.indices.map(i => Math.floor(i / palette.length))).size, pieceVariationRamps);
+      assert(varied.indices.every((value, i) => value % palette.length === neutral.indices[i]), `${profile}: pigment changed tone selection`);
+      if (profile === 'stone' && volume === 0) {
+        const { pixels, colors } = await checkPng(await encodeTile(varied.pixels, { size: n, palette: varied.palette }), { size: n, palette: varied.palette });
+        assert.equal(colors, varied.usedColors);
+        assert(pixels.equals(Buffer.from(varied.pixels)) && colors > neutral.usedColors && colors <= palette.length * pieceVariationRamps);
+        assert(pixels.some((value, i) => i % 4 === 0 && value !== pixels[i + 2]), 'Neutral gray stone did not gain chroma');
+      }
+    }
+  }
+  for (const profile of ['metal', 'plaster', 'tile']) {
+    const options = { ...modular, profile, volume: 60 };
+    assert.deepEqual(run(grayPieces, heights, options), run(grayPieces, heights, { ...options, pieceVariation: 0 }), `${profile}: spurious sister ramps`);
+  }
+  assert.deepEqual(run(flat, flat, { ...modular, profile: 'brick' }), run(flat, flat, { ...modular, profile: 'brick', pieceVariation: 0 }));
+  pass('2/4 sister ramps preserve tones, assign chroma even to gray stone, and wrap deterministically in brick, stone and wood only');
+
+  const folds = (x, y) => [131 + 42 * Math.sin(x * Math.PI / 8) + 26 * Math.cos((x + y) * Math.PI / 8),
+    131 + 46 * Math.sin((x - y) * Math.PI / 8), 119 + 61 * Math.cos(y * Math.PI / 4), 255];
+  const pattern = scan(folds);
+  for (const grainAxis of ['x', 'local']) {
+    const options = { grainAxis, grain: 74, simplify: 90, paletteMode: 'extract' };
+    const legacy = run(pattern, null, options);
+    assert.deepEqual(run(pattern, null, { ...options, kuwaharaMode: 'legacy' }), legacy);
+    const soft = { ...options, kuwaharaMode: 'soft4' };
+    const blended = run(pattern, null, soft);
+    assert.deepEqual(run(pattern, null, soft), blended);
+    assert.notDeepEqual(blended.indices, legacy.indices, `${grainAxis}: weights did not change the filter`);
+    const shifted = run(shift(folds), null, soft);
+    assert.deepEqual(shifted.palette, blended.palette);
+    assert(shifted.indices.every((value, i) => value === blended.indices[shiftedIndex(i)]), `${grainAxis}: blending broke periodicity`);
+    assert(blended.usedColors >= 8 && blended.indices.every(v => v < blended.palette.length));
+    for (const hex of blended.palette) assert.match(hex, /^#[0-9a-f]{6}$/);
+    assert.deepEqual(run(flat, null, soft), run(flat, null, { ...options, kuwaharaMode: 'legacy' }), 'Flat windows must give a finite, unchanged mean');
+  }
+  pass('soft4 gives finite deterministic output and wraps the same axial and rotated windows; legacy stays exact');
+}
+
+async function checkCliStyles() {
+  const dir = await fs.mkdtemp(path.join(tmpdir(), 'texellab-styles-'));
+  const exec = promisify(execFile), recipeFile = path.join(dir, 'recipe.json'), png = path.join(dir, 'illustrated.png');
+  const readRecipe = async () => JSON.parse(await fs.readFile(recipeFile, 'utf8'));
+  const run = (id, ...args) => exec(process.execPath, ['pipeline/cli.mjs', '--input', `public/materials/${id}/original.jpg`,
+    '--height', `public/materials/${id}/height.jpg`, '--preset', id, '--size', '128', '--out', dir, ...args]);
+  const shared = { heightPolarity: 'auto', unifiedLight: true, kuwaharaMode: 'soft4' };
+  const cases = [
+    ['quake', 'brick', 'extract', { ...shared, ink: 48, dither: 14, edgeWear: 15, pieceVariation: 0, hueShift: 25 }],
+    ['bof3', 'tile', 'profile', { ink: 32, dither: 0, kuwaharaMode: 'legacy', edgeWear: 0, pieceVariation: 0 }],
+    ['warcraft3', 'wood', 'extract', { ...shared, ink: 42, dither: 8, edgeWear: 45, pieceVariation: 25, pieceVariationRamps: 4, hueShift: 65,
+      flatBrickFallback: true, seamlessMode: 'periodic', brickToneMode: 'balanced', smoothNoise: true }],
+  ];
+  try {
+    for (const [style, id, paletteMode, expected] of cases) {
+      const started = performance.now();
+      await run(id, '--style', style, '--palette-mode', paletteMode);
+      const ms = performance.now() - started;
+      const saved = await readRecipe();
+      assert.equal(saved.paletteMode, paletteMode);
+      for (const [key, value] of Object.entries(expected)) assert.equal(saved[key], value, `${style}: wrong ${key}`);
+      const [rgb, height] = await studyInputs(saved);
+      const result = stylize(rgb, height, saved);
+      const checked = await checkPng(png, { size: saved.size, palette: result.palette });
+      assert.equal(checked.sha256Rgba, sha256(result.pixels));
+      assert(checked.colors >= 4 && checked.colors === result.usedColors);
+      checkGpl(await fs.readFile(path.join(dir, 'palette.gpl')), result.palette);
+      await checkMosaic(path.join(dir, 'mosaic.png'), checked.pixels, saved);
+      await run(id, '--recipe', recipeFile);
+      assert.equal(sha256(await fs.readFile(png)), checked.sha256Png, 'Style JSON did not reproduce the PNG');
+      pass(`CLI --style ${style}: ${saved.size}px, ${checked.colors} colors, ${ms.toFixed(1)} ms including decode and export`);
+    }
+    await run('brick', '--style', 'warcraft3', '--edge-wear', '18.5', '--piece-variation', '31', '--piece-variation-ramps', '2',
+      '--kuwahara-mode', 'legacy', '--ink', '60', '--hue-shift', '20');
+    const overrides = await readRecipe();
+    assert.deepEqual([overrides.edgeWear, overrides.pieceVariation, overrides.pieceVariationRamps, overrides.kuwaharaMode, overrides.ink, overrides.hueShift],
+      [18.5, 31, 2, 'legacy', 60, 20]);
+    const [rgb, height] = await studyInputs(overrides), output = stylize(rgb, height, overrides);
+    assert.equal(output.palette.length, 2 * overrides.palette.length, 'Compact ramp flag did not reach the exported PNG');
+    await checkPng(png, { size: overrides.size, palette: output.palette });
+    for (const flags of [['--style', 'bad'], ['--style'], ['--edge-wear', '101'], ['--edge-wear', ''],
+      ['--piece-variation', '-1'], ['--piece-variation'], ['--piece-variation-ramps', '3'], ['--kuwahara-mode', 'soft']])
+      await assert.rejects(run('brick', ...flags), /Invalid/);
+    pass('Art-direction CLI flags validate and override the shortcut without changing the base ramp');
+  } finally { await fs.rm(dir, { recursive: true, force: true }); }
+}
 
 async function checkNewRecipeFeatures() {
   const presets = JSON.parse(await fs.readFile('pipeline/presets.json', 'utf8'));
@@ -453,6 +604,9 @@ async function checkNewRecipeFeatures() {
     pass('CLI flags (including --brick-tone-mode, --oklab-palette-resize, --smooth-noise) validate, render, export GPL and replay');
   } finally { await fs.rm(dir, { recursive: true, force: true }); }
 
+  await checkArtDirection(scan, n);
+  await checkCliStyles();
+
   // 5. Regression: 18/18 baselines (2.0, 2.1, 2.2) + 6/6 presets (2.6) bit-for-bit identical when new fields are absent.
   for (const version of ['2.0', '2.1', '2.2']) {
     const baseline = JSON.parse(await fs.readFile(`scripts/baseline-${version}.json`, 'utf8'));
@@ -463,6 +617,7 @@ async function checkNewRecipeFeatures() {
       const out = stylize(rgb, height, old);
       assert.equal(sha256(out.pixels), baseline.pixels[old.id], `Baseline ${version} ${old.id} RGBA regressed`);
       assert.equal(sha256(await encodeTile(out.pixels, old)), baseline.png[old.id], `Baseline ${version} ${old.id} PNG regressed`);
+      assert.deepEqual(stylize(rgb, height, { ...old, ...artDefaults }), out, `Baseline ${version} ${old.id} changed with explicit defaults`);
     }
   }
   const baseline26 = JSON.parse(await fs.readFile('scripts/baseline-2.6.json', 'utf8'));
@@ -473,9 +628,14 @@ async function checkNewRecipeFeatures() {
     const out = stylize(rgb, height, preset);
     assert.equal(sha256(out.pixels), baseline26.pixels[preset.id], `Preset 2.6 ${preset.id} RGBA regressed`);
     assert.equal(sha256(await encodeTile(out.pixels, preset)), baseline26.png[preset.id], `Preset 2.6 ${preset.id} PNG regressed`);
-    const explicit = stylize(rgb, height, { ...preset, paletteMode: 'profile', delightUniform: false, splitMode: 'legacy', minSpan: 0, brickToneMode: 'legacy', oklabPaletteResize: false, smoothNoise: false });
-    assert.deepEqual(explicit.indices, out.indices, `Preset 2.6 ${preset.id} changed with explicit defaults`);
+    const explicit = stylize(rgb, height, { ...preset, paletteMode: 'profile', delightUniform: false, splitMode: 'legacy', minSpan: 0, brickToneMode: 'legacy', oklabPaletteResize: false, smoothNoise: false, ...artDefaults });
+    assert.deepEqual(explicit, out, `Preset 2.6 ${preset.id} changed with explicit defaults`);
   }
+  // Snapshot of the preset JSON and public/bundled PNG bytes from main at 16baf4f.
+  const published = ['pipeline/presets.json', ...presets.flatMap(({ id }) =>
+    ['illustrated', 'preview', 'mosaic'].map(file => `public/materials/${id}/${file}.png`).concat(`src/assets/materials/${id}/illustrated.png`))];
+  assert.equal(sha256(Buffer.concat(await Promise.all(published.map(file => fs.readFile(file))))),
+    '053a30b09a9bb3bfddf14b3bad3bcf29ac411117db905e34cfd540071fd957a2', 'Published presets or PNGs changed');
   pass('Regression: 18/18 baselines (2.0/2.1/2.2) and 6/6 presets (2.6) are bit-for-bit identical');
 }
 const materials = JSON.parse(await fs.readFile('src/data/materials.json', 'utf8'));
@@ -830,6 +990,41 @@ try {
   await page.getByRole('button', { name: 'Restaurar parâmetros', exact: true }).click();
   pass('Opt-in JSON fields round-trip, periodic mosaics export, and the explicit paint switch retains amounts');
 
+  await slider('Traço vivo').fill('37');
+  const beforeStyle = await snapshot();
+  const stylePicker = page.getByLabel('Direção de arte');
+  await stylePicker.selectOption('warcraft3');
+  assert.equal(await slider('Traço vivo').inputValue(), '42');
+  assert.equal(await slider('Desgaste de aresta').inputValue(), '45');
+  assert.equal(await slider('Variação por peça').inputValue(), '40');
+  assert.equal(await page.getByLabel('Modo Kuwahara').inputValue(), 'soft4');
+  assert.equal(await page.getByLabel('Modo de paleta').inputValue(), 'profile');
+  assert.equal(await page.getByLabel('Rampas irmãs').inputValue(), '4');
+  await page.getByLabel('Rampas irmãs').selectOption('2');
+  await rendered();
+  await page.getByRole('button', { name: 'Exportar textura', exact: true }).click();
+  await page.getByRole('radio', { name: /Pacote completo/ }).check();
+  const styleZip = unzipSync(await download('browser-art-direction', page.getByRole('button', { name: 'Baixar ZIP' }), '.zip'));
+  const styledRecipe = JSON.parse(text(styleZip['recipe.json'])), brickPreset = materials.find(m => m.id === 'brick');
+  assert.deepEqual(styledRecipe.palette, brickPreset.palette, 'Browser JSON must keep the base ramp');
+  assert.deepEqual([styledRecipe.edgeWear, styledRecipe.pieceVariation, styledRecipe.pieceVariationRamps, styledRecipe.kuwaharaMode], [45, 40, 2, 'soft4']);
+  const [styleRgb, styleHeight] = await studyInputs(brickPreset);
+  const styleRender = stylize(styleRgb, styleHeight, styledRecipe);
+  assert.equal(styleRender.palette.length, brickPreset.palette.length * 2);
+  checkGpl(styleZip['palette.gpl'], styleRender.palette);
+  const stylePng = await checkPng(styleZip['illustrated.png'], { size: styledRecipe.size, palette: styleRender.palette });
+  assert.equal(stylePng.sha256Rgba, sha256(styleRender.pixels), 'Browser styled PNG differs from CLI RGBA');
+  await importRecipe({ ...styledRecipe, pieceVariationRamps: 3 });
+  await page.getByRole('alert').filter({ hasText: 'pieceVariationRamps' }).waitFor();
+  await page.getByRole('button', { name: 'Desfazer estilo', exact: true }).click();
+  assert.equal(await snapshot(), beforeStyle, 'Undo did not recover the previous edit');
+  await importRecipe(styledRecipe);
+  await page.waitForFunction(() => JSON.parse(localStorage.getItem('texellab.2.recipes')).brick?.pieceVariation === 40);
+  const replay = await checkPng(Buffer.from((await snapshot()).split(',')[1], 'base64'), { size: styledRecipe.size, palette: styleRender.palette });
+  assert.equal(replay.sha256Rgba, stylePng.sha256Rgba, 'Browser style JSON replay changed pixels');
+  await page.getByRole('button', { name: 'Restaurar parâmetros', exact: true }).click();
+  pass('Browser art shortcut, individual controls, full GPL/small JSON, replay and undo on a study');
+
   await page.getByRole('button', { name: 'Abrir Pedra com musgo', exact: true }).click();
   await countPicker.selectOption('15');
   await page.getByLabel('Cor 15 da paleta', { exact: true }).fill('#b5ce86');
@@ -842,6 +1037,7 @@ try {
 
   // The tile preset ships with a 4x crop: the comparison shows that block and the export is the verified PNG.
   await page.getByRole('button', { name: 'Abrir Azulejo floral', exact: true }).click();
+  assert.equal(await slider('Variação por peça').count(), 0);
   assert(await page.getByRole('group', { name: /Posição do recorte/ }).isVisible());
   await page.waitForFunction(() => document.querySelector('.stage-image:not(.pixelated)')?.getAttribute('src')?.startsWith('blob:'));
   assert((await page.locator('.label-left').textContent()).includes('4×'));
@@ -943,6 +1139,13 @@ try {
     assert.equal(pixels[i * 3 + c], pixels[(255 * 256 + i) * 3 + c]);
   }
   pass('Upload validation, extract-by-default import options, real photo processing, persistent material, and optional matched borders');
+  await stylePicker.selectOption('quake');
+  assert.equal(await page.getByLabel('Modo de paleta').inputValue(), 'extract');
+  assert.equal(await slider('Hue shift').inputValue(), '25');
+  await rendered();
+  await page.getByRole('button', { name: 'Desfazer estilo', exact: true }).click();
+  assert.equal(await slider('Hue shift').inputValue(), '50');
+  pass('Quake keeps the imported-photo palette mode and undo restores its hue shift');
 
   // A material saved by version 2.0 (boolean delight, no 2.1 fields) keeps its stored picture and neutral parameters.
   const legacyWood = JSON.parse(await fs.readFile('scripts/baseline-2.1.json', 'utf8')).recipes.find(m => m.id === 'wood');

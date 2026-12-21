@@ -44,10 +44,9 @@ export default function App() {
   // While a new render is on its way, the last one of this material stays on screen.
   const result = defaultResult ? legacy?.url ?? material.result : rendered.id === material.id && rendered.url ? rendered.url : material.result || material.original
   const colors = current ? rendered.colors : legacy?.colors ?? material.usedColors
-  const activePalette = recipe.paletteMode === 'extract'
-    ? (current && rendered.palette.length === recipe.palette.length ? rendered.palette
-      : defaultResult && material.extractedPalette?.length === recipe.palette.length ? material.extractedPalette : recipe.palette)
-    : recipe.palette
+  const activePalette = current && rendered.palette.length ? rendered.palette
+    : defaultResult && !legacy && material.extractedPalette?.length ? material.extractedPalette : recipe.palette
+  const editablePalette = recipe.paletteMode === 'extract' ? activePalette.slice(0, recipe.palette.length) : recipe.palette
   const error = current ? rendered.error : ''
   // With a crop, the comparison shows the same block of the source that became the tile.
   const original = recipe.zoom > 1 && cropped.id === material.id && cropped.url ? cropped.url : material.original
@@ -132,7 +131,7 @@ export default function App() {
           <button className="button button-secondary import-button" onClick={() => setDialog('import')}><Upload size={16} />Importar textura</button></div>
         <div className="workbench">
           <Preview {...previewProps} onExpand={() => setDialog('expand')} />
-          <Inspector material={material} recipe={recipe} displayPalette={activePalette} onChange={updateRecipe} busy={busy || Boolean(error)}
+          <Inspector material={material} recipe={recipe} displayPalette={editablePalette} onChange={updateRecipe} busy={busy || Boolean(error)}
             onReset={reset} onExport={() => setDialog('export')} notify={notify} />
         </div>
         {error && <div className="error-message" role="alert">{error} <button onClick={reset}>Restaurar parâmetros</button></div>}
