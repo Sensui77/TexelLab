@@ -71,7 +71,32 @@ export function normalizeRecipe(recipe) {
     pieceVariation: percent(recipe.pieceVariation),
     pieceVariationRamps: recipe.pieceVariationRamps === 2 ? 2 : 4,
     kuwaharaMode: recipe.kuwaharaMode === 'soft4' ? 'soft4' : 'legacy',
+    brushMode: recipe.brushMode === 'residual' ? 'residual' : 'legacy',
+    valueGrouping: percent(recipe.valueGrouping),
   };
+}
+
+// Optional hand-authored high-contrast ramps with a cool-shadow / warm-light hue shift.
+// Never applied by a preset: choosing one copies the hexes into recipe.palette with
+// paletteMode "profile" (and the usual splitAt), so recipe.json needs no new palette mode.
+export const PAINTED_PALETTES = Object.freeze({
+  brick: Object.freeze(['#241e32', '#3b2236', '#5c293b', '#78303a', '#963938', '#b34935', '#c95a37', '#d97545', '#ea9055', '#f4af6a', '#fed994', '#ffefc0']),
+  stone: Object.freeze(['#181f30', '#2a3443', '#435163', '#617078', '#8a948b', '#b1af90', '#daca98', '#fff0b3',
+    '#122526', '#1d3c32', '#335834', '#517234', '#779338', '#a5b939', '#cdda57', '#f7ec91']),
+  wood: Object.freeze(['#211b2b', '#362231', '#502c32', '#663331', '#83452f', '#9b5933', '#b47138', '#c98946', '#dca358', '#edbd71', '#f4d694', '#ffe7b3']),
+  tile: Object.freeze(['#152841', '#23446b', '#2e708c', '#52a1ab', '#a4ccc2', '#d1d6b8', '#f3e6c1', '#fff6d7']),
+  metal: Object.freeze(['#192835', '#25434c', '#3e696e', '#609396', '#95bdb0', '#d3dfc1', '#40222f', '#6e2f30', '#a5482d', '#cf6b35', '#ee9746', '#ffcc74']),
+  plaster: Object.freeze(['#39323e', '#5b4844', '#866848', '#ab895f', '#c7ad7b', '#e0c594', '#f1deb3', '#fff1ce']),
+});
+export const PAINTED_SPLIT_AT = Object.freeze({ stone: 8, metal: 6 });
+
+// Recipe patch for a palette variant. "default" returns null: the caller keeps its own ramp.
+export function paletteVariantPatch(profile, variant) {
+  if (variant === 'default') return null;
+  if (variant !== 'painted') throw Error('Invalid --palette-variant: expected default or painted.');
+  const palette = PAINTED_PALETTES[profile];
+  if (!palette) throw Error(`Invalid --palette-variant: no painted palette for profile ${profile}.`);
+  return { palette: [...palette], splitAt: PAINTED_SPLIT_AT[profile] ?? 0, paletteMode: 'profile' };
 }
 
 // The engine still accepts shorter legacy ramps. The editor creates 8..16 swatches.
@@ -1287,6 +1312,217 @@ function paintStrokes({ n, guide, band, groups, tops, joints, accent }, source, 
   for (let i = 0; i < total; i++) band[i] = source[i] + strength * (band[i] - source[i]);
 }
 
+// Opt-in brushMode "residual". (a) A washed base C: periodic edge-stopped diffusion of the
+// continuous target T that never crosses a sub-ramp or a solid joint, giving clean planes.
+// (b) Broad, medium and fine marks along the flow; the medium and fine layers only touch
+// pixels whose residual error |T - C| (weighted by the block accent) is large. (c) Every
+// mark is kept per pixel only if it moves that pixel closer to T than it already is.
+const RESIDUAL_LAYERS = [
+  { spacing: 6.5, radius: 2.6, length: 10.5, gate: 0, load: 0.22, reach: 0.28, tooth: 0.2 },
+  { spacing: 4.6, radius: 1.45, length: 6.4, gate: 0.55, load: 0.12, reach: 0.2, tooth: 0.12 },
+  { spacing: 3.4, radius: 0.85, length: 3.8, gate: 0.76, load: 0.06, reach: 0.14, tooth: 0.06 },
+];
+
+function paintResidual({ n, guide, band, groups, tops, joints, accent }, source, flow, strength, axis, grain, profile, smoothNoise = false) {
+  const total = n * n, mask = n - 1, scale = Math.max(0.56, n / 256);
+  const fiber = axis ? grain / 100 : 0, wood = profile === 'wood';
+  const at = (x, y) => (y & mask) * n + (x & mask);
+  const T = source;
+  const free = new Uint8Array(total);
+  for (let i = 0; i < total; i++) free[i] = joints?.[i] === 2 ? 0 : 1;
+
+  // (a) Range guide: a masked periodic box mean of T inside the same sub-ramp. A 1-2 px dot
+  // vanishes from it, so it cannot stop the diffusion; a real step survives and does.
+  const r1 = Math.max(1, Math.round(scale));
+  const G = new Float32Array(total);
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    const i = y * n + x, g = groups[i];
+    if (!free[i]) { G[i] = T[i]; continue; }
+    let sum = 0, w = 0;
+    for (let dy = -r1; dy <= r1; dy++) for (let dx = -r1; dx <= r1; dx++) {
+      const q = at(x + dx, y + dy);
+      if (free[q] && groups[q] === g) { sum += T[q]; w++; }
+    }
+    G[i] = sum / w;
+  }
+  const offsets = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1]];
+  const nbr = new Int32Array(total * 8), weight = new Float32Array(total * 8);
+  const invSigma = 1 / (0.85 * 0.85);
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    const i = y * n + x;
+    for (let k = 0; k < 8; k++) {
+      const q = at(x + offsets[k][0], y + offsets[k][1]);
+      nbr[i * 8 + k] = q;
+      if (!free[i] || !free[q] || groups[q] !== groups[i]) continue;
+      const d = G[q] - G[i];
+      weight[i * 8 + k] = (k < 4 ? 1 : 0.7) * Math.exp(-d * d * invSigma);
+    }
+  }
+  let C = Float32Array.from(T), next = new Float32Array(total);
+  const iterations = Math.max(3, Math.round(4 * scale));
+  for (let it = 0; it < iterations; it++) {
+    for (let i = 0; i < total; i++) {
+      if (!free[i]) { next[i] = C[i]; continue; }
+      let sum = C[i], w = 1;
+      for (let k = 0; k < 8; k++) {
+        const wk = weight[i * 8 + k];
+        if (wk) { sum += wk * C[nbr[i * 8 + k]]; w += wk; }
+      }
+      next[i] = sum / w;
+    }
+    [C, next] = [next, C];
+  }
+  const error = new Float32Array(total);
+  for (let i = 0; i < total; i++) {
+    const top = tops[groups[i]];
+    C[i] = free[i] ? clamp(C[i], 0, top) : T[i];
+    band[i] = C[i];
+    error[i] = Math.abs(T[i] - C[i]) * (0.72 + 0.28 * (accent ? accent[i] : 1));
+  }
+
+  // (b) Three scales of marks, deterministic and wrapped around the tile.
+  const drift = periodicNoise(8, 0x578d, smoothNoise);
+  let seed = 0x6b43a9b5;
+  const random = () => {
+    seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5;
+    return (seed >>> 0) / 4294967296;
+  };
+  const coverage = new Float32Array(total), pigment = new Float32Array(total), touched = new Int32Array(total);
+  const pathX = new Float32Array(512), pathY = new Float32Array(512), pathTx = new Float32Array(512), pathTy = new Float32Array(512);
+  const pathP = new Float32Array(512);
+  const minTip = 0.45 * scale;
+  for (const layer of RESIDUAL_LAYERS) {
+    const cells = Math.max(4, Math.round(n / (scale * layer.spacing)));
+    for (let cell = 0; cell < cells * cells; cell++) {
+      // Draw every random number first: the sequence never depends on the image.
+      const x0 = Math.floor((cell % cells + random()) * n / cells);
+      const y0 = Math.floor((Math.floor(cell / cells) + random()) * n / cells);
+      const rRad = random(), rLen = random(), tilt = random() - 0.5, rLoad = random(), dry = random(), slant = random() - 0.5;
+      const i = at(x0, y0), g = groups[i], top = tops[g];
+      if (!free[i] || error[i] < layer.gate) continue;
+      const radius = scale * layer.radius * (0.75 + 0.5 * rRad) * (1 - (wood ? 0.3 : 0.22) * fiber);
+      const length = scale * layer.length * (0.75 + 0.5 * rLen) * (1 + (wood ? 1.3 : 0.6) * fiber);
+      const freeAngle = -0.38 + drift(x0 * 8 / n, y0 * 8 / n) * 1.45;
+      const angle = (axis === 'y' ? Math.PI / 2 : 0) + freeAngle * (1 - (wood ? 0.75 : 1) * fiber);
+      const trust = flow.coherence[i] * (1 - (wood ? 0.2 : 0.6) * fiber);
+      let ax = Math.cos(angle), ay = Math.sin(angle);
+      const sign = ax * flow.tx[i] + ay * flow.ty[i] < 0 ? -1 : 1;
+      ax += (flow.tx[i] * sign - ax) * trust; ay += (flow.ty[i] * sign - ay) * trust;
+      const turn = tilt * (0.6 - 0.45 * trust) * (1 - (wood ? 0.7 : 1) * fiber);
+      const inv = 1 / Math.sqrt((ax * ax + ay * ay) * (1 + turn * turn));
+      const vx = (ax - ay * turn) * inv, vy = (ay + ax * turn) * inv;
+      const limit = top * layer.reach;
+      // Walk both half-paths first; the mark carries the mean target along its own path.
+      let points = 0, sumT = 0;
+      for (const side of [-1, 1]) {
+        let tx = vx * side, ty = vy * side;
+        let x = side < 0 ? x0 : x0 + tx, y = side < 0 ? y0 : y0 + ty;
+        const steps = Math.min(255, Math.max(2, Math.ceil(length * (1 + slant * side) * 0.5)));
+        for (let s = side < 0 ? 0 : 1; s < steps; s++) {
+          const p = at(Math.round(x), Math.round(y));
+          if (groups[p] !== g || !free[p] || Math.abs(T[p] - T[i]) > limit ||
+            (guide && Math.abs(guide[p] - guide[i]) > 0.23) || (layer.gate && error[p] < 0.5 * layer.gate)) break;
+          pathX[points] = x; pathY[points] = y; pathTx[points] = tx; pathTy[points] = ty;
+          pathP[points] = 1 - smoothstep(0.5, 1, s / steps); points++;
+          sumT += T[p];
+          const dir = flow.tx[p] * tx + flow.ty[p] * ty < 0 ? -1 : 1;
+          const follow = (flow.ty[p] * tx - flow.tx[p] * ty) * dir * flow.coherence[p];
+          const steer = (1 - (wood ? 0.5 : 1) * fiber) * clamp(follow * 0.4, -0.18, 0.18);
+          const norm = 1 / Math.sqrt(1 + steer * steer), nx = (tx - steer * ty) * norm;
+          ty = (ty + steer * tx) * norm; tx = nx;
+          x += tx; y += ty;
+        }
+      }
+      if (points < 2) continue;
+      const tone = sumT / points + (rLoad - 0.5) * 2 * layer.load;
+      let count = 0;
+      for (let k = 0; k < points; k++) {
+        const x = pathX[k], y = pathY[k], tx = pathTx[k], ty = pathTy[k], pressure = pathP[k];
+        const width = Math.max(minTip, radius * (0.35 + 0.65 * pressure)), extent = Math.ceil(width + 0.6);
+        const px = Math.round(x), py = Math.round(y);
+        for (let yy = py - extent; yy <= py + extent; yy++) for (let xx = px - extent; xx <= px + extent; xx++) {
+          const u = (xx - x) * tx + (yy - y) * ty, v = (yy - y) * tx - (xx - x) * ty;
+          if (Math.abs(u) > 1.25 || Math.abs(v) > width + 0.45) continue;
+          const q = at(xx, yy);
+          if (groups[q] !== g || !free[q] || error[q] < layer.gate || Math.abs(T[q] - tone) > limit) continue;
+          const toothy = 0.5 + 0.5 * Math.sin(4.7 * v / scale + 17 * dry);
+          const alpha = clamp(width + 0.45 - Math.abs(v)) * clamp(1.5 - Math.abs(u)) * (0.94 - dry * toothy * 0.3) * (0.5 + 0.5 * pressure);
+          if (alpha <= coverage[q]) continue;
+          if (!coverage[q]) touched[count++] = q;
+          coverage[q] = alpha;
+          pigment[q] = clamp(tone + layer.tooth * (toothy - 0.5) - 0.12 * v / Math.max(0.5, radius), 0, top);
+        }
+      }
+      // (c) Composite once per mark (3 px minimum, no crumbs); reject any pixel moved away from T.
+      for (let k = 0; k < count; k++) {
+        const q = touched[k];
+        if (count >= 3) {
+          const current = band[q], candidate = clamp(current + coverage[q] * (pigment[q] - current), 0, top);
+          if (Math.abs(T[q] - candidate) < Math.abs(T[q] - current)) band[q] = candidate;
+        }
+        coverage[q] = 0;
+      }
+    }
+  }
+  for (let i = 0; i < total; i++) if (free[i]) band[i] = clamp(T[i] + strength * (band[i] - T[i]), 0, tops[groups[i]]);
+}
+
+// Opt-in value grouping. Inside each sub-ramp, compress both tails of the free mass of the
+// continuous tone toward 2-3 dominant middle steps, with a partial (never hard) attraction to
+// those steps. `protect` (0..1) keeps real accents at their extreme values; joints === 2 never move.
+function groupValues(band, groups, tops, ids, total, amount, protect, joints) {
+  for (const id of ids) {
+    const top = tops[id];
+    if (top < 3) continue;
+    const bins = top * 8 + 1, hist = new Float64Array(bins);
+    let mass = 0;
+    for (let i = 0; i < total; i++) {
+      if (groups[i] !== id || joints?.[i] === 2) continue;
+      const w = 1 - protect[i];
+      if (w <= 0) continue;
+      hist[Math.round(clamp(band[i], 0, top) * 8)] += w;
+      mass += w;
+    }
+    if (mass < total * 0.01) continue;
+    const quantile = p => {
+      let acc = 0;
+      for (let k = 0; k < bins; k++) { acc += hist[k]; if (acc >= p * mass) return k / 8; }
+      return top;
+    };
+    const q25 = quantile(0.25), q75 = quantile(0.75);
+    const center = clamp(quantile(0.5), 1, top - 1);
+    const half = clamp(0.5 * (q75 - q25), 0.75, 1.25);
+    const lo = Math.max(0.5, center - half), hi = Math.min(top - 0.5, center + half);
+    // A populated secondary mode outside the core (a mortar web without a map, a tile motif)
+    // is a plane of its own, not a tail: its pixels keep their tone.
+    const soft = hist.map((v, k) => (2 * v + (hist[k - 1] || 0) + (hist[k + 1] || 0)) / 4);
+    const modes = [];
+    for (let k = 0; k < bins; k++) {
+      const m = k / 8;
+      if (m >= lo - 0.5 && m <= hi + 0.5) continue;
+      let peak = soft[k] > 0, near = 0;
+      for (let j = Math.max(0, k - 5); j <= Math.min(bins - 1, k + 5) && peak; j++)
+        if (soft[j] > soft[k] || (soft[j] === soft[k] && j < k)) peak = false;
+      if (!peak) continue;
+      for (let j = Math.max(0, k - 4); j <= Math.min(bins - 1, k + 4); j++) near += hist[j];
+      if (near >= 0.1 * mass) modes.push(m);
+    }
+    const keep = 1 - 0.72 * amount, snap = 0.3 * amount;
+    const first = Math.floor(lo), last = Math.ceil(hi);
+    for (let i = 0; i < total; i++) {
+      if (groups[i] !== id || joints?.[i] === 2) continue;
+      const v = band[i];
+      let free = 1 - protect[i];
+      for (const m of modes) free *= smoothstep(0.5, 1.1, Math.abs(v - m));
+      if (free <= 0) continue;
+      let t = v < lo ? lo - (lo - v) * keep : v > hi ? hi + (v - hi) * keep : v;
+      const step = Math.round(t);
+      if (step >= first && step <= last) t += (step - t) * snap;
+      band[i] = clamp(v + (t - v) * free, 0, top);
+    }
+  }
+}
+
 // Short boundary overpainting across split sub-ramps: tapered moss tufts creeping 2-4 px over
 // lower stone edges/crevices, and crisp 1-3 px flow-following transition flakes on rusted metal.
 function overpaintBoundaries({ n, guide, band, groups, tops, joints, blocks, blockSizes }, base, flow, strength, profile, levels, smoothNoise = false) {
@@ -1442,7 +1678,7 @@ function overpaintBoundaries({ n, guide, band, groups, tops, joints, blocks, blo
 
 // Short periodic directional cast shadows ray-marched toward top-left light (-0.56, -0.83)
 // over pure un-inverted height, darkening only real steps without altering base or joints.
-function castShadows({ n, band, groups, tops, joints }, pureHeight, strength) {
+function castShadows({ n, band, groups, tops, joints }, pureHeight, strength, occOut = null) {
   const mask = n - 1, scale = Math.max(0.5, n / 256);
   const maxSteps = Math.max(2, Math.round(5 * n / 256));
   const hField = blur(pureHeight, n, 1);
@@ -1464,6 +1700,7 @@ function castShadows({ n, band, groups, tops, joints }, pureHeight, strength) {
       if (rise > maxOccl) maxOccl = rise;
     }
     const occ = smoothstep(0.085, 0.32, maxOccl);
+    if (occOut) occOut[i] = occ;
     if (occ > 0) {
       const top = tops[groups[i]];
       band[i] = Math.max(0, band[i] - occ * depth * top);
@@ -1816,7 +2053,7 @@ export function stylize(rgba, heightRgba, input) {
   const { size: n, profile, palette, simplify, relief, dither, delight, calm, grain, grout, brush, ao, seamless } = recipe;
   const { heightPolarity, unifiedLight, flatBrickFallback, seamlessMode, paintingMode,
     paletteMode, hueShift, delightUniform, splitMode, minSpan, brickToneMode, smoothNoise,
-    edgeWear, pieceVariation, pieceVariationRamps, kuwaharaMode } = recipe;
+    edgeWear, pieceVariation, pieceVariationRamps, kuwaharaMode, brushMode, valueGrouping } = recipe;
   if (![64, 128, 256, 512].includes(n) || rgba.length !== n * n * 16) throw Error('Invalid input dimensions');
   if (heightRgba && heightRgba.length !== rgba.length) throw Error('Invalid height dimensions');
   if (!isPalette(palette)) throw Error('Invalid palette');
@@ -2005,9 +2242,14 @@ export function stylize(rgba, heightRgba, input) {
     }
   }
   let pieceMap = null;
+  const grouping = valueGrouping > 0;
+  // Value grouping reads the unpainted tone: a real step there is an accent, a brush bevel is not.
+  const toneBase = grouping ? band.slice() : null;
+  const castOcc = grouping && painting && recipe.volume > 0 && pureHeight ? new Float32Array(total) : null;
   if (painting || varyPieces) {
     if (painting && recipe.ink > 0 && !joints) joints = new Uint8Array(total);
     if (painting && split) cleanSubRampMask(groups, band, n, levels, tops, joints, profile);
+    if (toneBase && painting && split) toneBase.set(band);
     const surface = { n, guide, band, groups, tops, joints, resolvedHeight, unifiedLight, blocks: null, blockSizes: null, accent: null };
     const volume = painting ? recipe.volume / 100 : 0;
     if (volume > 0 || varyPieces)
@@ -2015,10 +2257,11 @@ export function stylize(rgba, heightRgba, input) {
     if (painting) {
       const base = recipe.strokes > 0 || (recipe.ink > 0 && Boolean(pureHeight)) ? band.slice() : band;
       if (recipe.strokes > 0) {
-        paintStrokes(surface, base, planes, flow, recipe.strokes / 100, axis, grain, profile, smoothNoise);
+        if (brushMode === 'residual') paintResidual(surface, base, flow, recipe.strokes / 100, axis, grain, profile, smoothNoise);
+        else paintStrokes(surface, base, planes, flow, recipe.strokes / 100, axis, grain, profile, smoothNoise);
         if (split) overpaintBoundaries(surface, base, flow, recipe.strokes / 100, profile, levels, smoothNoise);
       }
-      if (volume > 0 && pureHeight) castShadows(surface, pureHeight, volume);
+      if (volume > 0 && pureHeight) castShadows(surface, pureHeight, volume, castOcc);
       if (recipe.ink > 0) drawInk(surface, base, recipe.ink / 100, profile, smoothNoise);
       if (joints && profile !== 'stone' && profile !== 'metal' && profile !== 'wood') thinJointCorners(surface);
       for (let i = 0; i < total; i++) {
@@ -2026,6 +2269,29 @@ export function stylize(rgba, heightRgba, input) {
         indices[i] = groups[i] + Math.round(band[i]);
       }
     }
+  }
+  if (grouping) {
+    // Accents that keep their extreme tones: solid and soft joints, steep steps of the unpainted
+    // tone, strong occlusion, cast shadows, lit convex edges and (with a real map) deep recesses.
+    const protect = new Float32Array(total);
+    const realMap = mapped && hspan >= 0.04;
+    const recess = !realMap ? null : pureHeight
+      ?? (!resolvedHeight && isInvertedElevation(height, n, lightAt) ? height.map(h => 1 - h) : height);
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+      const i = y * n + x, g = groups[i];
+      if (joints?.[i]) { protect[i] = 1; continue; }
+      let step = 0;
+      for (const q of [y * n + ((x + 1) & (n - 1)), y * n + ((x - 1) & (n - 1)), ((y + 1) & (n - 1)) * n + x, ((y - 1) & (n - 1)) * n + x])
+        if (groups[q] === g) step = Math.max(step, Math.abs(toneBase[q] - toneBase[i]));
+      let p = smoothstep(1.1, 2.6, step);
+      if (shadow) p = Math.max(p, smoothstep(0.3, 0.7, shadow[i]));
+      if (highlight) p = Math.max(p, smoothstep(0.15, 0.55, highlight[i]));
+      if (castOcc) p = Math.max(p, smoothstep(0.1, 0.45, castOcc[i]));
+      if (recess) p = Math.max(p, 1 - smoothstep(0.14, 0.3, recess[i]));
+      protect[i] = p;
+    }
+    groupValues(band, groups, tops, split ? [0, levels] : [0], total, valueGrouping / 100, protect, joints);
+    for (let i = 0; i < total; i++) indices[i] = groups[i] + Math.round(band[i]);
   }
   // Clean isolated clusters before dithering, never erase the intentional hatch.
   const clean = indices.slice();

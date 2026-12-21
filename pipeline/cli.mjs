@@ -2,7 +2,7 @@ import sharp from 'sharp';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { stylize, gpl, cropRect, isPalette, resizePalette, normalizeRecipe, artStylePatch, ENGINE_VERSION } from './engine.mjs';
+import { stylize, gpl, cropRect, isPalette, resizePalette, normalizeRecipe, artStylePatch, paletteVariantPatch, ENGINE_VERSION } from './engine.mjs';
 import { resampleLinearRgba } from './resample.mjs';
 
 // Decodes at twice the output size. Zoom 2 and 4 cut a sub-block of the source first.
@@ -83,6 +83,9 @@ node cli.mjs --input photo.jpg [--preset brick|stone|wood|tile|metal|plaster] [-
   --brush 0..100            mistura Bayer e carvão na faixa de dithering
   --colors 8..16            redimensiona a rampa mantendo os extremos
   --palette "#rrggbb,..."   define 8 a 16 cores em ordem, separadas por vírgula
+  --palette-variant default|painted   rampa do preset ou a alternativa pintada de alto contraste
+  --brush-mode legacy|residual   pinceladas legadas ou base lavada + 3 escalas por erro residual
+  --value-grouping 0..100   agrupa os tons médios e comprime os extremos (padrão: 0)
   --piece-variation 0..100  varia o croma por peça em brick/stone/wood (padrão: 0)
   --piece-variation-ramps 2|4   rampas irmãs, até 2x/4x as cores no PNG (padrão: 4)
   --seamless / --no-seamless   ativa ou desativa a costura das bordas
@@ -155,6 +158,20 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     }
     if (args.includes('--smooth-noise')) recipe.smoothNoise = true;
     if (args.includes('--no-smooth-noise')) recipe.smoothNoise = false;
+    if (args.includes('--palette-variant')) {
+      const patch = paletteVariantPatch(recipe.profile, get('--palette-variant'));
+      if (patch) Object.assign(recipe, patch);
+    }
+    if (args.includes('--brush-mode')) {
+      const mode = get('--brush-mode');
+      if (mode !== 'legacy' && mode !== 'residual') throw Error('Invalid --brush-mode: expected legacy or residual.');
+      recipe.brushMode = mode;
+    }
+    if (args.includes('--value-grouping')) {
+      const raw = get('--value-grouping'), value = raw?.trim() ? Number(raw) : NaN;
+      if (!Number.isFinite(value) || value < 0 || value > 100) throw Error('Invalid --value-grouping: expected 0 to 100.');
+      recipe.valueGrouping = value;
+    }
     if (args.includes('--palette')) {
       const colors = get('--palette')?.split(',').map(c => c.trim());
       if (!isPalette(colors) || colors.length < 8) throw Error('Invalid --palette');

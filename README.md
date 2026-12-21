@@ -58,6 +58,18 @@ Acrescente os campos desejados ao `recipe.json` exportado. Abra-o em **Ajustes a
 | `pieceVariation` | `0..100` varia o croma em OKLab entre peças de `brick`, `stone` ou `wood`, inclusive em pedra cinza. Usa os blocos do volume mesmo que o volume esteja desligado. No CLI: `--piece-variation`. | `0` |
 | `pieceVariationRamps` | `2` usa base + quente; `4` usa base, quente, fria e apagada. No CLI: `--piece-variation-ramps`. | `4` |
 | `kuwaharaMode` | `"soft4"` mistura os mesmos quatro quadrantes por custo, reduzindo ilhas quando há empate. `"legacy"` preserva melhor padrões geométricos finos, como o azulejo de 128 px. No CLI: `--kuwahara-mode`. | `"legacy"` |
+| `brushMode` | `"residual"` troca as pinceladas legadas (com `strokes > 0`) por uma base lavada por sub-rampa (difusão periódica que não cruza grupos nem `joints === 2`) e marcas em 3 escalas guiadas pelo fluxo e pelo erro residual `|T − C| · (0.72 + 0.28 · accent)`: a larga cobre os planos, a média só atua com erro ≥ 0.55 tom e a fina com erro ≥ 0.76. Uma marca só é aceita no pixel se o aproximar do alvo. Em **Ajustes avançados > Acabamento > Modo das pinceladas**. No CLI: `--brush-mode`. | `"legacy"` |
+| `valueGrouping` | `0..100` comprime as caudas do tom contínuo de cada sub-rampa em direção a 2–3 tons médios dominantes, com atração parcial aos degraus centrais (sem banding duro). Rejunte (`joints`), degraus fortes do tom sem pintura, AO forte, sombra projetada, desgaste de aresta, recessos do mapa de altura e modos secundários populosos (rejunte sem mapa, motivo do azulejo) mantêm seus extremos. Em **Ajustes avançados > Cor e extração**. No CLI: `--value-grouping`. | `0` |
+
+## Paletas pintadas alternativas
+
+`PAINTED_PALETTES` (exportado por `pipeline/engine.mjs`) traz uma rampa manual de alto contraste com hue shift (sombra fria, luz quente) para cada perfil: `brick` 12, `stone` 16 (`splitAt: 8`), `wood` 12, `tile` 8, `metal` 12 (`splitAt: 6`) e `plaster` 8 cores. `pipeline/presets.json` não muda. Na interface, o seletor **Padrão / Pintada alt** ao lado de **Rampa de cores** copia os hexes para `recipe.palette` com `paletteMode: "profile"` e o `splitAt` usual, então o `recipe.json` continua compatível sem um novo modo de paleta. No CLI:
+
+```sh
+node pipeline/cli.mjs --input public/materials/brick/original.jpg --height public/materials/brick/height.jpg --preset brick --palette-variant painted --brush-mode residual --value-grouping 45 --out resultado
+```
+
+`--palette-variant default` mantém a rampa do preset ou da receita. `--colors` redimensiona a variante pintada respeitando as sub-rampas.
 
 ## Direção de arte
 

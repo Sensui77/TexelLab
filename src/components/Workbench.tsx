@@ -1,7 +1,7 @@
 import { useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react'
 import { ArrowLeftRight, Check, ChevronDown, ChevronLeft, ChevronRight, Columns2, Download, Expand, FileImage, FileJson, Grid3X3, Image as ImageIcon, LoaderCircle, LocateFixed, MoveHorizontal, MoveVertical, Paintbrush, RotateCcw, Scan, Settings2, SlidersHorizontal, Spline } from 'lucide-react'
-import { artStylePatch, resizePalette, supportsPieceVariation, type ArtStyle, type KuwaharaMode } from '../../pipeline/engine.mjs'
-import type { BrickToneMode, GrainAxis, Material, PaletteMode, Recipe, SplitMode, View } from '../types'
+import { artStylePatch, PAINTED_PALETTES, paletteVariantPatch, resizePalette, supportsPieceVariation, type ArtStyle, type KuwaharaMode } from '../../pipeline/engine.mjs'
+import { getRecipe, type BrickToneMode, type BrushMode, type GrainAxis, type Material, type PaletteMode, type Recipe, type SplitMode, type View } from '../types'
 import { presets, references } from '../data/materials'
 import { openRecipe } from '../lib/files'
 import './workbench.css'
@@ -148,18 +148,40 @@ const artStyles = [
   { id: 'warcraft3', title: 'Warcraft III (pintado)' },
 ] as const
 
-function PaletteField({ recipe, displayPalette, onChange }: { recipe: Recipe; displayPalette?: string[]; onChange: (patch: Partial<Recipe>) => void }) {
+const samePalette = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((c, i) => c.toLowerCase() === b[i].toLowerCase())
+
+// "Pintada alt" copies the hand-authored hexes into recipe.palette (paletteMode "profile", usual splitAt),
+// so the exported recipe.json stays compatible without a new palette mode.
+function PaletteVariantField({ material, recipe, onChange }: { material: Material; recipe: Recipe; onChange: (patch: Partial<Recipe>) => void }) {
+  const painted = PAINTED_PALETTES[recipe.profile as keyof typeof PAINTED_PALETTES]
+  if (!painted) return null
+  const base = getRecipe(material)
+  const value = recipe.paletteMode !== 'extract' && samePalette(recipe.palette, painted) ? 'painted'
+    : samePalette(recipe.palette, base.palette) && recipe.paletteMode === base.paletteMode ? 'default' : 'custom'
+  return <span className="select-wrap palette-variant" title="Rampa do material ou a alternativa pintada de alto contraste com hue shift">
+    <select aria-label="Variante da paleta" value={value} onChange={e => {
+      if (e.target.value === 'painted') onChange(paletteVariantPatch(recipe.profile, 'painted')!)
+      else if (e.target.value === 'default') onChange({ palette: [...base.palette], splitAt: base.splitAt, paletteMode: base.paletteMode, hueShift: base.hueShift })
+    }}>
+      <option value="default">Padrão</option>
+      <option value="painted">Pintada alt</option>
+      {value === 'custom' && <option value="custom" disabled>Editada</option>}
+    </select><ChevronDown size={11} /></span>
+}
+
+function PaletteField({ material, recipe, displayPalette, onChange }: { material: Material; recipe: Recipe; displayPalette?: string[]; onChange: (patch: Partial<Recipe>) => void }) {
   const shown = displayPalette && displayPalette.length === recipe.palette.length ? displayPalette : recipe.palette
   const { splitAt } = recipe
   const count = shown.length, cut = splitAt || Math.floor(count / 2)
   const rows = count <= 8 ? [shown] : [shown.slice(0, cut), shown.slice(cut)]
   return <div className="palette-field" role="group" aria-label="Rampa de cores">
     <div className="field-heading"><span>{recipe.paletteMode === 'extract' ? 'Rampa extraída' : 'Rampa de cores'}</span>
+      <span className="palette-selects"><PaletteVariantField material={material} recipe={recipe} onChange={onChange} />
       <span className="select-wrap color-count"><select aria-label="Quantidade de cores" value={count}
         onChange={e => onChange(resizePalette(recipe, Number(e.target.value)))}>
         {count < 8 && <option value={count}>{count} cores</option>}
         {Array.from({ length: 9 }, (_, i) => <option key={i} value={i + 8}>{i + 8} cores</option>)}
-      </select><ChevronDown size={11} /></span>
+      </select><ChevronDown size={11} /></span></span>
     </div>
     <div className="palette-strip">{rows.map((colors, row) => <div className="palette-row" key={row}>
       {colors.map((hex, col) => {
@@ -262,6 +284,12 @@ export function Inspector({ material, recipe, displayPalette, busy, onChange, on
             <option value="legacy">Legado (mapa de altura)</option>
             <option value="balanced">Equilibrado (foto + altura)</option>
           </select><ChevronDown size={12} /></span></label>}
+          <label className="field-stack span-full"><span>Modo das pinceladas</span><span className="select-wrap"><select aria-label="Modo das pinceladas" value={recipe.brushMode ?? 'legacy'}
+            title="Residual: base lavada por sub-rampa e marcas em 3 escalas que só aceitam pixels que se aproximam do tom alvo."
+            onChange={e => set({ brushMode: e.target.value as BrushMode })}>
+            <option value="legacy">Legado (2 escalas)</option>
+            <option value="residual">Residual (base lavada + 3 escalas)</option>
+          </select><ChevronDown size={12} /></span></label>
           <label className="check-field" title="Aplica o polinômio quintic de Perlin no ruído periódico, eliminando vincos da grade em pressão, deriva e deformação.">
             <input type="checkbox" checked={recipe.smoothNoise === true} onChange={e => set({ smoothNoise: e.target.checked })} /><span>Ruído suave (quintic)</span></label>
           <label className="check-field" title="Aproxima as bordas opostas em uma faixa de 6%. Útil quando o recorte não repete sozinho; confira no mosaico.">
@@ -298,6 +326,8 @@ export function Inspector({ material, recipe, displayPalette, busy, onChange, on
             <option value="kmeans2">Adaptativo (k-means 2)</option>
             <option value="single">Rampa única</option>
           </select><ChevronDown size={12} /></span></label>}
+          <div className="span-full"><RangeField name="Agrupamento de valores" value={recipe.valueGrouping ?? 0} onChange={valueGrouping => set({ valueGrouping })}
+            hint="Puxa a massa de cada sub-rampa para 2–3 tons médios dominantes e reserva os extremos para acentos reais (quinas, sombras, rejunte)." /></div>
           <label className="range-field span-full" title="Faixa tonal mínima antes da normalização (0 = legado; 0.11 evita ampliar ruído em superfícies quase lisas).">
             <span className="field-heading"><span>Limite de contraste</span><output>{minSpanValue.toFixed(2)}</output></span>
             <input type="range" min="0" max="30" value={Math.round(minSpanValue * 100)} aria-label="Limite de contraste"
@@ -308,7 +338,7 @@ export function Inspector({ material, recipe, displayPalette, busy, onChange, on
         </div>
         <RecipeInput key={material.id} material={material} onApply={next => { clearStyle(); onChange(next); notify('Receita aplicada ao material.') }} />
       </details>
-      <PaletteField recipe={recipe} displayPalette={displayPalette} onChange={set} />
+      <PaletteField material={material} recipe={recipe} displayPalette={displayPalette} onChange={set} />
       <button className="button button-primary export-button" onClick={onExport} disabled={busy}>{busy ? <LoaderCircle size={16} className="spin" /> : <Download size={16} />}{busy ? 'Processando…' : 'Exportar textura'}</button>
     </div>
   </aside>

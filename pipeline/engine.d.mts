@@ -7,6 +7,8 @@ export type SplitMode = 'legacy' | 'single' | 'kmeans2'
 export type BrickToneMode = 'legacy' | 'balanced'
 export type KuwaharaMode = 'legacy' | 'soft4'
 export type ArtStyle = 'quake' | 'bof3' | 'warcraft3'
+export type BrushMode = 'legacy' | 'residual'
+export type PaletteVariant = 'default' | 'painted'
 
 export interface EngineRecipe {
   size: number
@@ -49,6 +51,8 @@ export interface EngineRecipe {
   pieceVariation?: number
   pieceVariationRamps?: 2 | 4
   kuwaharaMode?: KuwaharaMode
+  brushMode?: BrushMode
+  valueGrouping?: number
 }
 
 export interface CropOptions { zoom?: number; cropX?: number; cropY?: number }
@@ -65,6 +69,7 @@ interface NormalizedFields {
   splitMode: SplitMode; minSpan: number
   brickToneMode: BrickToneMode; oklabPaletteResize: boolean; smoothNoise: boolean
   edgeWear: number; pieceVariation: number; pieceVariationRamps: 2 | 4; kuwaharaMode: KuwaharaMode
+  brushMode: BrushMode; valueGrouping: number
 }
 
 export function normalizeRecipe<T extends object>(recipe: T): Omit<T, keyof NormalizedFields> & NormalizedFields
@@ -72,6 +77,9 @@ export function supportsPieceVariation(profile: string): boolean
 export function artStylePatch(recipe: Pick<EngineRecipe, 'profile' | 'paletteMode'>, style: ArtStyle): Partial<Pick<EngineRecipe,
   'ink' | 'dither' | 'kuwaharaMode' | 'heightPolarity' | 'unifiedLight' | 'flatBrickFallback' | 'seamlessMode' |
   'brickToneMode' | 'smoothNoise' | 'edgeWear' | 'pieceVariation' | 'pieceVariationRamps' | 'hueShift'>>
+export const PAINTED_PALETTES: Readonly<Record<'brick' | 'stone' | 'wood' | 'tile' | 'metal' | 'plaster', readonly string[]>>
+export const PAINTED_SPLIT_AT: Readonly<{ stone: 8; metal: 6 }>
+export function paletteVariantPatch(profile: string, variant: PaletteVariant): { palette: string[]; splitAt: number; paletteMode: 'profile' } | null
 export function isPalette(colors: unknown): colors is string[]
 export function resizePalette(recipe: Pick<EngineRecipe, 'palette' | 'profile' | 'splitAt' | 'oklabPaletteResize'>, count: number): { palette: string[]; splitAt: number }
 export function periodicNoise(n: number, seed: number, smooth?: boolean): (x: number, y: number) => number

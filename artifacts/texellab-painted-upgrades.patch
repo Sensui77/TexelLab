@@ -1,0 +1,921 @@
+--- a/pipeline/engine.mjs
++++ b/pipeline/engine.mjs
+@@ -71,9 +71,34 @@
+     pieceVariation: percent(recipe.pieceVariation),
+     pieceVariationRamps: recipe.pieceVariationRamps === 2 ? 2 : 4,
+     kuwaharaMode: recipe.kuwaharaMode === 'soft4' ? 'soft4' : 'legacy',
++    brushMode: recipe.brushMode === 'residual' ? 'residual' : 'legacy',
++    valueGrouping: percent(recipe.valueGrouping),
+   };
+ }
+ 
++// Optional hand-authored high-contrast ramps with a cool-shadow / warm-light hue shift.
++// Never applied by a preset: choosing one copies the hexes into recipe.palette with
++// paletteMode "profile" (and the usual splitAt), so recipe.json needs no new palette mode.
++export const PAINTED_PALETTES = Object.freeze({
++  brick: Object.freeze(['#241e32', '#3b2236', '#5c293b', '#78303a', '#963938', '#b34935', '#c95a37', '#d97545', '#ea9055', '#f4af6a', '#fed994', '#ffefc0']),
++  stone: Object.freeze(['#181f30', '#2a3443', '#435163', '#617078', '#8a948b', '#b1af90', '#daca98', '#fff0b3',
++    '#122526', '#1d3c32', '#335834', '#517234', '#779338', '#a5b939', '#cdda57', '#f7ec91']),
++  wood: Object.freeze(['#211b2b', '#362231', '#502c32', '#663331', '#83452f', '#9b5933', '#b47138', '#c98946', '#dca358', '#edbd71', '#f4d694', '#ffe7b3']),
++  tile: Object.freeze(['#152841', '#23446b', '#2e708c', '#52a1ab', '#a4ccc2', '#d1d6b8', '#f3e6c1', '#fff6d7']),
++  metal: Object.freeze(['#192835', '#25434c', '#3e696e', '#609396', '#95bdb0', '#d3dfc1', '#40222f', '#6e2f30', '#a5482d', '#cf6b35', '#ee9746', '#ffcc74']),
++  plaster: Object.freeze(['#39323e', '#5b4844', '#866848', '#ab895f', '#c7ad7b', '#e0c594', '#f1deb3', '#fff1ce']),
++});
++export const PAINTED_SPLIT_AT = Object.freeze({ stone: 8, metal: 6 });
++
++// Recipe patch for a palette variant. "default" returns null: the caller keeps its own ramp.
++export function paletteVariantPatch(profile, variant) {
++  if (variant === 'default') return null;
++  if (variant !== 'painted') throw Error('Invalid --palette-variant: expected default or painted.');
++  const palette = PAINTED_PALETTES[profile];
++  if (!palette) throw Error(`Invalid --palette-variant: no painted palette for profile ${profile}.`);
++  return { palette: [...palette], splitAt: PAINTED_SPLIT_AT[profile] ?? 0, paletteMode: 'profile' };
++}
++
+ // The engine still accepts shorter legacy ramps. The editor creates 8..16 swatches.
+ export function isPalette(colors) {
+   return Array.isArray(colors) && colors.length >= 4 && colors.length <= 16 &&
+@@ -1287,6 +1312,217 @@
+   for (let i = 0; i < total; i++) band[i] = source[i] + strength * (band[i] - source[i]);
+ }
+ 
++// Opt-in brushMode "residual". (a) A washed base C: periodic edge-stopped diffusion of the
++// continuous target T that never crosses a sub-ramp or a solid joint, giving clean planes.
++// (b) Broad, medium and fine marks along the flow; the medium and fine layers only touch
++// pixels whose residual error |T - C| (weighted by the block accent) is large. (c) Every
++// mark is kept per pixel only if it moves that pixel closer to T than it already is.
++const RESIDUAL_LAYERS = [
++  { spacing: 6.5, radius: 2.6, length: 10.5, gate: 0, load: 0.22, reach: 0.28, tooth: 0.2 },
++  { spacing: 4.6, radius: 1.45, length: 6.4, gate: 0.55, load: 0.12, reach: 0.2, tooth: 0.12 },
++  { spacing: 3.4, radius: 0.85, length: 3.8, gate: 0.76, load: 0.06, reach: 0.14, tooth: 0.06 },
++];
++
++function paintResidual({ n, guide, band, groups, tops, joints, accent }, source, flow, strength, axis, grain, profile, smoothNoise = false) {
++  const total = n * n, mask = n - 1, scale = Math.max(0.56, n / 256);
++  const fiber = axis ? grain / 100 : 0, wood = profile === 'wood';
++  const at = (x, y) => (y & mask) * n + (x & mask);
++  const T = source;
++  const free = new Uint8Array(total);
++  for (let i = 0; i < total; i++) free[i] = joints?.[i] === 2 ? 0 : 1;
++
++  // (a) Range guide: a masked periodic box mean of T inside the same sub-ramp. A 1-2 px dot
++  // vanishes from it, so it cannot stop the diffusion; a real step survives and does.
++  const r1 = Math.max(1, Math.round(scale));
++  const G = new Float32Array(total);
++  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
++    const i = y * n + x, g = groups[i];
++    if (!free[i]) { G[i] = T[i]; continue; }
++    let sum = 0, w = 0;
++    for (let dy = -r1; dy <= r1; dy++) for (let dx = -r1; dx <= r1; dx++) {
++      const q = at(x + dx, y + dy);
++      if (free[q] && groups[q] === g) { sum += T[q]; w++; }
++    }
++    G[i] = sum / w;
++  }
++  const offsets = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1]];
++  const nbr = new Int32Array(total * 8), weight = new Float32Array(total * 8);
++  const invSigma = 1 / (0.85 * 0.85);
++  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
++    const i = y * n + x;
++    for (let k = 0; k < 8; k++) {
++      const q = at(x + offsets[k][0], y + offsets[k][1]);
++      nbr[i * 8 + k] = q;
++      if (!free[i] || !free[q] || groups[q] !== groups[i]) continue;
++      const d = G[q] - G[i];
++      weight[i * 8 + k] = (k < 4 ? 1 : 0.7) * Math.exp(-d * d * invSigma);
++    }
++  }
++  let C = Float32Array.from(T), next = new Float32Array(total);
++  const iterations = Math.max(3, Math.round(4 * scale));
++  for (let it = 0; it < iterations; it++) {
++    for (let i = 0; i < total; i++) {
++      if (!free[i]) { next[i] = C[i]; continue; }
++      let sum = C[i], w = 1;
++      for (let k = 0; k < 8; k++) {
++        const wk = weight[i * 8 + k];
++        if (wk) { sum += wk * C[nbr[i * 8 + k]]; w += wk; }
++      }
++      next[i] = sum / w;
++    }
++    [C, next] = [next, C];
++  }
++  const error = new Float32Array(total);
++  for (let i = 0; i < total; i++) {
++    const top = tops[groups[i]];
++    C[i] = free[i] ? clamp(C[i], 0, top) : T[i];
++    band[i] = C[i];
++    error[i] = Math.abs(T[i] - C[i]) * (0.72 + 0.28 * (accent ? accent[i] : 1));
++  }
++
++  // (b) Three scales of marks, deterministic and wrapped around the tile.
++  const drift = periodicNoise(8, 0x578d, smoothNoise);
++  let seed = 0x6b43a9b5;
++  const random = () => {
++    seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5;
++    return (seed >>> 0) / 4294967296;
++  };
++  const coverage = new Float32Array(total), pigment = new Float32Array(total), touched = new Int32Array(total);
++  const pathX = new Float32Array(512), pathY = new Float32Array(512), pathTx = new Float32Array(512), pathTy = new Float32Array(512);
++  const pathP = new Float32Array(512);
++  const minTip = 0.45 * scale;
++  for (const layer of RESIDUAL_LAYERS) {
++    const cells = Math.max(4, Math.round(n / (scale * layer.spacing)));
++    for (let cell = 0; cell < cells * cells; cell++) {
++      // Draw every random number first: the sequence never depends on the image.
++      const x0 = Math.floor((cell % cells + random()) * n / cells);
++      const y0 = Math.floor((Math.floor(cell / cells) + random()) * n / cells);
++      const rRad = random(), rLen = random(), tilt = random() - 0.5, rLoad = random(), dry = random(), slant = random() - 0.5;
++      const i = at(x0, y0), g = groups[i], top = tops[g];
++      if (!free[i] || error[i] < layer.gate) continue;
++      const radius = scale * layer.radius * (0.75 + 0.5 * rRad) * (1 - (wood ? 0.3 : 0.22) * fiber);
++      const length = scale * layer.length * (0.75 + 0.5 * rLen) * (1 + (wood ? 1.3 : 0.6) * fiber);
++      const freeAngle = -0.38 + drift(x0 * 8 / n, y0 * 8 / n) * 1.45;
++      const angle = (axis === 'y' ? Math.PI / 2 : 0) + freeAngle * (1 - (wood ? 0.75 : 1) * fiber);
++      const trust = flow.coherence[i] * (1 - (wood ? 0.2 : 0.6) * fiber);
++      let ax = Math.cos(angle), ay = Math.sin(angle);
++      const sign = ax * flow.tx[i] + ay * flow.ty[i] < 0 ? -1 : 1;
++      ax += (flow.tx[i] * sign - ax) * trust; ay += (flow.ty[i] * sign - ay) * trust;
++      const turn = tilt * (0.6 - 0.45 * trust) * (1 - (wood ? 0.7 : 1) * fiber);
++      const inv = 1 / Math.sqrt((ax * ax + ay * ay) * (1 + turn * turn));
++      const vx = (ax - ay * turn) * inv, vy = (ay + ax * turn) * inv;
++      const limit = top * layer.reach;
++      // Walk both half-paths first; the mark carries the mean target along its own path.
++      let points = 0, sumT = 0;
++      for (const side of [-1, 1]) {
++        let tx = vx * side, ty = vy * side;
++        let x = side < 0 ? x0 : x0 + tx, y = side < 0 ? y0 : y0 + ty;
++        const steps = Math.min(255, Math.max(2, Math.ceil(length * (1 + slant * side) * 0.5)));
++        for (let s = side < 0 ? 0 : 1; s < steps; s++) {
++          const p = at(Math.round(x), Math.round(y));
++          if (groups[p] !== g || !free[p] || Math.abs(T[p] - T[i]) > limit ||
++            (guide && Math.abs(guide[p] - guide[i]) > 0.23) || (layer.gate && error[p] < 0.5 * layer.gate)) break;
++          pathX[points] = x; pathY[points] = y; pathTx[points] = tx; pathTy[points] = ty;
++          pathP[points] = 1 - smoothstep(0.5, 1, s / steps); points++;
++          sumT += T[p];
++          const dir = flow.tx[p] * tx + flow.ty[p] * ty < 0 ? -1 : 1;
++          const follow = (flow.ty[p] * tx - flow.tx[p] * ty) * dir * flow.coherence[p];
++          const steer = (1 - (wood ? 0.5 : 1) * fiber) * clamp(follow * 0.4, -0.18, 0.18);
++          const norm = 1 / Math.sqrt(1 + steer * steer), nx = (tx - steer * ty) * norm;
++          ty = (ty + steer * tx) * norm; tx = nx;
++          x += tx; y += ty;
++        }
++      }
++      if (points < 2) continue;
++      const tone = sumT / points + (rLoad - 0.5) * 2 * layer.load;
++      let count = 0;
++      for (let k = 0; k < points; k++) {
++        const x = pathX[k], y = pathY[k], tx = pathTx[k], ty = pathTy[k], pressure = pathP[k];
++        const width = Math.max(minTip, radius * (0.35 + 0.65 * pressure)), extent = Math.ceil(width + 0.6);
++        const px = Math.round(x), py = Math.round(y);
++        for (let yy = py - extent; yy <= py + extent; yy++) for (let xx = px - extent; xx <= px + extent; xx++) {
++          const u = (xx - x) * tx + (yy - y) * ty, v = (yy - y) * tx - (xx - x) * ty;
++          if (Math.abs(u) > 1.25 || Math.abs(v) > width + 0.45) continue;
++          const q = at(xx, yy);
++          if (groups[q] !== g || !free[q] || error[q] < layer.gate || Math.abs(T[q] - tone) > limit) continue;
++          const toothy = 0.5 + 0.5 * Math.sin(4.7 * v / scale + 17 * dry);
++          const alpha = clamp(width + 0.45 - Math.abs(v)) * clamp(1.5 - Math.abs(u)) * (0.94 - dry * toothy * 0.3) * (0.5 + 0.5 * pressure);
++          if (alpha <= coverage[q]) continue;
++          if (!coverage[q]) touched[count++] = q;
++          coverage[q] = alpha;
++          pigment[q] = clamp(tone + layer.tooth * (toothy - 0.5) - 0.12 * v / Math.max(0.5, radius), 0, top);
++        }
++      }
++      // (c) Composite once per mark (3 px minimum, no crumbs); reject any pixel moved away from T.
++      for (let k = 0; k < count; k++) {
++        const q = touched[k];
++        if (count >= 3) {
++          const current = band[q], candidate = clamp(current + coverage[q] * (pigment[q] - current), 0, top);
++          if (Math.abs(T[q] - candidate) < Math.abs(T[q] - current)) band[q] = candidate;
++        }
++        coverage[q] = 0;
++      }
++    }
++  }
++  for (let i = 0; i < total; i++) if (free[i]) band[i] = clamp(T[i] + strength * (band[i] - T[i]), 0, tops[groups[i]]);
++}
++
++// Opt-in value grouping. Inside each sub-ramp, compress both tails of the free mass of the
++// continuous tone toward 2-3 dominant middle steps, with a partial (never hard) attraction to
++// those steps. `protect` (0..1) keeps real accents at their extreme values; joints === 2 never move.
++function groupValues(band, groups, tops, ids, total, amount, protect, joints) {
++  for (const id of ids) {
++    const top = tops[id];
++    if (top < 3) continue;
++    const bins = top * 8 + 1, hist = new Float64Array(bins);
++    let mass = 0;
++    for (let i = 0; i < total; i++) {
++      if (groups[i] !== id || joints?.[i] === 2) continue;
++      const w = 1 - protect[i];
++      if (w <= 0) continue;
++      hist[Math.round(clamp(band[i], 0, top) * 8)] += w;
++      mass += w;
++    }
++    if (mass < total * 0.01) continue;
++    const quantile = p => {
++      let acc = 0;
++      for (let k = 0; k < bins; k++) { acc += hist[k]; if (acc >= p * mass) return k / 8; }
++      return top;
++    };
++    const q25 = quantile(0.25), q75 = quantile(0.75);
++    const center = clamp(quantile(0.5), 1, top - 1);
++    const half = clamp(0.5 * (q75 - q25), 0.75, 1.25);
++    const lo = Math.max(0.5, center - half), hi = Math.min(top - 0.5, center + half);
++    // A populated secondary mode outside the core (a mortar web without a map, a tile motif)
++    // is a plane of its own, not a tail: its pixels keep their tone.
++    const soft = hist.map((v, k) => (2 * v + (hist[k - 1] || 0) + (hist[k + 1] || 0)) / 4);
++    const modes = [];
++    for (let k = 0; k < bins; k++) {
++      const m = k / 8;
++      if (m >= lo - 0.5 && m <= hi + 0.5) continue;
++      let peak = soft[k] > 0, near = 0;
++      for (let j = Math.max(0, k - 5); j <= Math.min(bins - 1, k + 5) && peak; j++)
++        if (soft[j] > soft[k] || (soft[j] === soft[k] && j < k)) peak = false;
++      if (!peak) continue;
++      for (let j = Math.max(0, k - 4); j <= Math.min(bins - 1, k + 4); j++) near += hist[j];
++      if (near >= 0.1 * mass) modes.push(m);
++    }
++    const keep = 1 - 0.72 * amount, snap = 0.3 * amount;
++    const first = Math.floor(lo), last = Math.ceil(hi);
++    for (let i = 0; i < total; i++) {
++      if (groups[i] !== id || joints?.[i] === 2) continue;
++      const v = band[i];
++      let free = 1 - protect[i];
++      for (const m of modes) free *= smoothstep(0.5, 1.1, Math.abs(v - m));
++      if (free <= 0) continue;
++      let t = v < lo ? lo - (lo - v) * keep : v > hi ? hi + (v - hi) * keep : v;
++      const step = Math.round(t);
++      if (step >= first && step <= last) t += (step - t) * snap;
++      band[i] = clamp(v + (t - v) * free, 0, top);
++    }
++  }
++}
++
+ // Short boundary overpainting across split sub-ramps: tapered moss tufts creeping 2-4 px over
+ // lower stone edges/crevices, and crisp 1-3 px flow-following transition flakes on rusted metal.
+ function overpaintBoundaries({ n, guide, band, groups, tops, joints, blocks, blockSizes }, base, flow, strength, profile, levels, smoothNoise = false) {
+@@ -1442,7 +1678,7 @@
+ 
+ // Short periodic directional cast shadows ray-marched toward top-left light (-0.56, -0.83)
+ // over pure un-inverted height, darkening only real steps without altering base or joints.
+-function castShadows({ n, band, groups, tops, joints }, pureHeight, strength) {
++function castShadows({ n, band, groups, tops, joints }, pureHeight, strength, occOut = null) {
+   const mask = n - 1, scale = Math.max(0.5, n / 256);
+   const maxSteps = Math.max(2, Math.round(5 * n / 256));
+   const hField = blur(pureHeight, n, 1);
+@@ -1464,6 +1700,7 @@
+       if (rise > maxOccl) maxOccl = rise;
+     }
+     const occ = smoothstep(0.085, 0.32, maxOccl);
++    if (occOut) occOut[i] = occ;
+     if (occ > 0) {
+       const top = tops[groups[i]];
+       band[i] = Math.max(0, band[i] - occ * depth * top);
+@@ -1816,7 +2053,7 @@
+   const { size: n, profile, palette, simplify, relief, dither, delight, calm, grain, grout, brush, ao, seamless } = recipe;
+   const { heightPolarity, unifiedLight, flatBrickFallback, seamlessMode, paintingMode,
+     paletteMode, hueShift, delightUniform, splitMode, minSpan, brickToneMode, smoothNoise,
+-    edgeWear, pieceVariation, pieceVariationRamps, kuwaharaMode } = recipe;
++    edgeWear, pieceVariation, pieceVariationRamps, kuwaharaMode, brushMode, valueGrouping } = recipe;
+   if (![64, 128, 256, 512].includes(n) || rgba.length !== n * n * 16) throw Error('Invalid input dimensions');
+   if (heightRgba && heightRgba.length !== rgba.length) throw Error('Invalid height dimensions');
+   if (!isPalette(palette)) throw Error('Invalid palette');
+@@ -2005,9 +2242,14 @@
+     }
+   }
+   let pieceMap = null;
++  const grouping = valueGrouping > 0;
++  // Value grouping reads the unpainted tone: a real step there is an accent, a brush bevel is not.
++  const toneBase = grouping ? band.slice() : null;
++  const castOcc = grouping && painting && recipe.volume > 0 && pureHeight ? new Float32Array(total) : null;
+   if (painting || varyPieces) {
+     if (painting && recipe.ink > 0 && !joints) joints = new Uint8Array(total);
+     if (painting && split) cleanSubRampMask(groups, band, n, levels, tops, joints, profile);
++    if (toneBase && painting && split) toneBase.set(band);
+     const surface = { n, guide, band, groups, tops, joints, resolvedHeight, unifiedLight, blocks: null, blockSizes: null, accent: null };
+     const volume = painting ? recipe.volume / 100 : 0;
+     if (volume > 0 || varyPieces)
+@@ -2015,10 +2257,11 @@
+     if (painting) {
+       const base = recipe.strokes > 0 || (recipe.ink > 0 && Boolean(pureHeight)) ? band.slice() : band;
+       if (recipe.strokes > 0) {
+-        paintStrokes(surface, base, planes, flow, recipe.strokes / 100, axis, grain, profile, smoothNoise);
++        if (brushMode === 'residual') paintResidual(surface, base, flow, recipe.strokes / 100, axis, grain, profile, smoothNoise);
++        else paintStrokes(surface, base, planes, flow, recipe.strokes / 100, axis, grain, profile, smoothNoise);
+         if (split) overpaintBoundaries(surface, base, flow, recipe.strokes / 100, profile, levels, smoothNoise);
+       }
+-      if (volume > 0 && pureHeight) castShadows(surface, pureHeight, volume);
++      if (volume > 0 && pureHeight) castShadows(surface, pureHeight, volume, castOcc);
+       if (recipe.ink > 0) drawInk(surface, base, recipe.ink / 100, profile, smoothNoise);
+       if (joints && profile !== 'stone' && profile !== 'metal' && profile !== 'wood') thinJointCorners(surface);
+       for (let i = 0; i < total; i++) {
+@@ -2027,6 +2270,29 @@
+       }
+     }
+   }
++  if (grouping) {
++    // Accents that keep their extreme tones: solid and soft joints, steep steps of the unpainted
++    // tone, strong occlusion, cast shadows, lit convex edges and (with a real map) deep recesses.
++    const protect = new Float32Array(total);
++    const realMap = mapped && hspan >= 0.04;
++    const recess = !realMap ? null : pureHeight
++      ?? (!resolvedHeight && isInvertedElevation(height, n, lightAt) ? height.map(h => 1 - h) : height);
++    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
++      const i = y * n + x, g = groups[i];
++      if (joints?.[i]) { protect[i] = 1; continue; }
++      let step = 0;
++      for (const q of [y * n + ((x + 1) & (n - 1)), y * n + ((x - 1) & (n - 1)), ((y + 1) & (n - 1)) * n + x, ((y - 1) & (n - 1)) * n + x])
++        if (groups[q] === g) step = Math.max(step, Math.abs(toneBase[q] - toneBase[i]));
++      let p = smoothstep(1.1, 2.6, step);
++      if (shadow) p = Math.max(p, smoothstep(0.3, 0.7, shadow[i]));
++      if (highlight) p = Math.max(p, smoothstep(0.15, 0.55, highlight[i]));
++      if (castOcc) p = Math.max(p, smoothstep(0.1, 0.45, castOcc[i]));
++      if (recess) p = Math.max(p, 1 - smoothstep(0.14, 0.3, recess[i]));
++      protect[i] = p;
++    }
++    groupValues(band, groups, tops, split ? [0, levels] : [0], total, valueGrouping / 100, protect, joints);
++    for (let i = 0; i < total; i++) indices[i] = groups[i] + Math.round(band[i]);
++  }
+   // Clean isolated clusters before dithering, never erase the intentional hatch.
+   const clean = indices.slice();
+   const bristles = charcoal ? charcoalMask(n, flow, painting, smoothNoise) : null;
+--- a/pipeline/engine.d.mts
++++ b/pipeline/engine.d.mts
+@@ -7,6 +7,8 @@
+ export type BrickToneMode = 'legacy' | 'balanced'
+ export type KuwaharaMode = 'legacy' | 'soft4'
+ export type ArtStyle = 'quake' | 'bof3' | 'warcraft3'
++export type BrushMode = 'legacy' | 'residual'
++export type PaletteVariant = 'default' | 'painted'
+ 
+ export interface EngineRecipe {
+   size: number
+@@ -49,6 +51,8 @@
+   pieceVariation?: number
+   pieceVariationRamps?: 2 | 4
+   kuwaharaMode?: KuwaharaMode
++  brushMode?: BrushMode
++  valueGrouping?: number
+ }
+ 
+ export interface CropOptions { zoom?: number; cropX?: number; cropY?: number }
+@@ -65,6 +69,7 @@
+   splitMode: SplitMode; minSpan: number
+   brickToneMode: BrickToneMode; oklabPaletteResize: boolean; smoothNoise: boolean
+   edgeWear: number; pieceVariation: number; pieceVariationRamps: 2 | 4; kuwaharaMode: KuwaharaMode
++  brushMode: BrushMode; valueGrouping: number
+ }
+ 
+ export function normalizeRecipe<T extends object>(recipe: T): Omit<T, keyof NormalizedFields> & NormalizedFields
+@@ -72,6 +77,9 @@
+ export function artStylePatch(recipe: Pick<EngineRecipe, 'profile' | 'paletteMode'>, style: ArtStyle): Partial<Pick<EngineRecipe,
+   'ink' | 'dither' | 'kuwaharaMode' | 'heightPolarity' | 'unifiedLight' | 'flatBrickFallback' | 'seamlessMode' |
+   'brickToneMode' | 'smoothNoise' | 'edgeWear' | 'pieceVariation' | 'pieceVariationRamps' | 'hueShift'>>
++export const PAINTED_PALETTES: Readonly<Record<'brick' | 'stone' | 'wood' | 'tile' | 'metal' | 'plaster', readonly string[]>>
++export const PAINTED_SPLIT_AT: Readonly<{ stone: 8; metal: 6 }>
++export function paletteVariantPatch(profile: string, variant: PaletteVariant): { palette: string[]; splitAt: number; paletteMode: 'profile' } | null
+ export function isPalette(colors: unknown): colors is string[]
+ export function resizePalette(recipe: Pick<EngineRecipe, 'palette' | 'profile' | 'splitAt' | 'oklabPaletteResize'>, count: number): { palette: string[]; splitAt: number }
+ export function periodicNoise(n: number, seed: number, smooth?: boolean): (x: number, y: number) => number
+--- a/pipeline/cli.mjs
++++ b/pipeline/cli.mjs
+@@ -2,7 +2,7 @@
+ import fs from 'node:fs/promises';
+ import path from 'node:path';
+ import { fileURLToPath } from 'node:url';
+-import { stylize, gpl, cropRect, isPalette, resizePalette, normalizeRecipe, artStylePatch, ENGINE_VERSION } from './engine.mjs';
++import { stylize, gpl, cropRect, isPalette, resizePalette, normalizeRecipe, artStylePatch, paletteVariantPatch, ENGINE_VERSION } from './engine.mjs';
+ import { resampleLinearRgba } from './resample.mjs';
+ 
+ // Decodes at twice the output size. Zoom 2 and 4 cut a sub-block of the source first.
+@@ -83,6 +83,9 @@
+   --brush 0..100            mistura Bayer e carvão na faixa de dithering
+   --colors 8..16            redimensiona a rampa mantendo os extremos
+   --palette "#rrggbb,..."   define 8 a 16 cores em ordem, separadas por vírgula
++  --palette-variant default|painted   rampa do preset ou a alternativa pintada de alto contraste
++  --brush-mode legacy|residual   pinceladas legadas ou base lavada + 3 escalas por erro residual
++  --value-grouping 0..100   agrupa os tons médios e comprime os extremos (padrão: 0)
+   --piece-variation 0..100  varia o croma por peça em brick/stone/wood (padrão: 0)
+   --piece-variation-ramps 2|4   rampas irmãs, até 2x/4x as cores no PNG (padrão: 4)
+   --seamless / --no-seamless   ativa ou desativa a costura das bordas
+@@ -155,6 +158,20 @@
+     }
+     if (args.includes('--smooth-noise')) recipe.smoothNoise = true;
+     if (args.includes('--no-smooth-noise')) recipe.smoothNoise = false;
++    if (args.includes('--palette-variant')) {
++      const patch = paletteVariantPatch(recipe.profile, get('--palette-variant'));
++      if (patch) Object.assign(recipe, patch);
++    }
++    if (args.includes('--brush-mode')) {
++      const mode = get('--brush-mode');
++      if (mode !== 'legacy' && mode !== 'residual') throw Error('Invalid --brush-mode: expected legacy or residual.');
++      recipe.brushMode = mode;
++    }
++    if (args.includes('--value-grouping')) {
++      const raw = get('--value-grouping'), value = raw?.trim() ? Number(raw) : NaN;
++      if (!Number.isFinite(value) || value < 0 || value > 100) throw Error('Invalid --value-grouping: expected 0 to 100.');
++      recipe.valueGrouping = value;
++    }
+     if (args.includes('--palette')) {
+       const colors = get('--palette')?.split(',').map(c => c.trim());
+       if (!isPalette(colors) || colors.length < 8) throw Error('Invalid --palette');
+--- a/pipeline/README.md
++++ b/pipeline/README.md
+@@ -38,6 +38,9 @@
+ | `calm` | `--calm` | 0..100 | Zona morta: limiar de 0 a 0,10 em OKLab abaixo do qual a superfície é achatada. |
+ | `simplify` | `--simplify` | 0..100 | Raio do Kuwahara. |
+ | `kuwaharaMode` | `--kuwahara-mode` | legacy/soft4 | `"legacy"` (padrão) escolhe o melhor quadrante. `"soft4"` combina as quatro médias para suavizar empates. |
++| `brushMode` | `--brush-mode` | legacy/residual | `"residual"` (com `strokes > 0`): base lavada por sub-rampa + pinceladas larga/média/fina guiadas pelo erro residual. Padrão `"legacy"`. |
++| `valueGrouping` | `--value-grouping` | 0..100 | Agrupa a massa de cada sub-rampa em 2–3 tons médios e reserva os extremos para acentos. Padrão 0. |
++| `palette` (variante) | `--palette-variant` | default/painted | `painted` copia a rampa pintada alternativa do perfil para `palette`, com `paletteMode: "profile"` e `splitAt` 8 (stone) / 6 (metal). `default` mantém a rampa atual. |
+ | `grain`, `grainAxis` | `--grain`, `--grain-axis` | 0..100, auto/x/y/local | Janela até 5× mais longa na fibra. Local acompanha a tangente de cada borda. |
+ | `relief` | `--relief` | 0..100 | Luz nas quinas do mapa de altura. |
+ | `ao` | `--ao` | 0..100 | Sombra macia nas concavidades, independente de relevo e rejunte. |
+@@ -89,6 +92,8 @@
+ | `pieceVariation` | `0` | Aplica deslocamentos suaves em `(a, b)` de OKLab à rampa fixa ou extraída, com `L` constante antes da conversão para sRGB. É mais discreto em `wood` e não depende de croma inicial para distinguir pedra cinza. Ignorado em `metal`, `plaster` e `tile`. |
+ | `pieceVariationRamps` | `4` | A rampa por peça usa o mesmo hash geométrico desembrulhado do volume; não depende da posição do bloco no tile. A receita guarda só a paleta base, e a GPL inclui as rampas geradas para a edição. |
+ | `kuwaharaMode` | `"legacy"` | Sem novas amostras, `"soft4"` calcula a média com peso `1 / (0.0004 + max(0, custo))²` para cada janela. Usa exatamente o mesmo custo e a mesma orientação do modo legado, inclusive em veios locais. |
++| `brushMode` | `"legacy"` | `"residual"` substitui só as pinceladas (`paintStrokes`): (a) base lavada `C` por difusão periódica do alvo contínuo `T` com guia de faixa mascarado, sem cruzar `groups` nem `joints === 2`; (b) marcas determinísticas larga → média → fina ao longo do fluxo (mais alongadas na fibra em `wood`); a média só toca pixels com `|T − C| · (0.72 + 0.28 · accent) >= 0.55` e a fina com `>= 0.76` (`accent` = 1 fora de blocos); (c) cada pixel só aceita a marca se `|T − nova| < |T − atual|` (logo também `< |T − C|`), com clamp em `[0, tops[group]]`. `overpaintBoundaries`, `castShadows` e `drawInk` seguem logo depois. |
++| `valueGrouping` | `0` | Depois da pintura e antes da quantização/dither, por sub-rampa: mediana e quartis ponderados definem um núcleo de 2–3 degraus centrais; as caudas são comprimidas com ganho `1 − 0.72·v` e o núcleo recebe atração parcial `0.3·v` ao degrau mais próximo. Proteção (0..1) para `joints`, degraus fortes do tom sem pintura, AO forte, sombra projetada, desgaste de aresta, recessos do mapa e modos secundários com ≥ 10% da massa. O guia de `shadeBlocks`/`drawInk` não muda. |
+ 
+ ## Etapas
+ 
+--- a/src/types.ts
++++ b/src/types.ts
+@@ -1,12 +1,12 @@
+-import { isPalette, normalizeRecipe, type BrickToneMode, type EngineRecipe, type GrainAxis, type PaletteMode, type SplitMode } from '../pipeline/engine.mjs'
++import { isPalette, normalizeRecipe, type BrickToneMode, type BrushMode, type EngineRecipe, type GrainAxis, type PaletteMode, type SplitMode } from '../pipeline/engine.mjs'
+ 
+ export type Page = 'lab' | 'pipeline' | 'library'
+ export type View = 'compare' | 'mosaic' | 'result'
+-export type { BrickToneMode, GrainAxis, PaletteMode, SplitMode }
++export type { BrickToneMode, BrushMode, GrainAxis, PaletteMode, SplitMode }
+ 
+ type RecipeOptions = Pick<EngineRecipe, 'heightPolarity' | 'unifiedLight' | 'flatBrickFallback' | 'seamlessMode' | 'paintingMode' | 'linearDownsample' |
+   'paletteMode' | 'hueShift' | 'delightUniform' | 'splitMode' | 'minSpan' | 'brickToneMode' | 'oklabPaletteResize' | 'smoothNoise' |
+-  'edgeWear' | 'pieceVariation' | 'pieceVariationRamps' | 'kuwaharaMode'>
++  'edgeWear' | 'pieceVariation' | 'pieceVariationRamps' | 'kuwaharaMode' | 'brushMode' | 'valueGrouping'>
+ 
+ export interface Recipe extends RecipeOptions {
+   profile: string
+@@ -77,7 +77,7 @@
+   const { zoom, cropX, cropY, delight, calm, grain, grainAxis, grout, ao, brush, strokes, ink, volume, splitAt, seamless,
+     heightPolarity, unifiedLight, flatBrickFallback, seamlessMode, paintingMode,
+     paletteMode, hueShift, delightUniform, splitMode, minSpan, brickToneMode, oklabPaletteResize, smoothNoise,
+-    edgeWear, pieceVariation, pieceVariationRamps, kuwaharaMode } = normalizeRecipe(source)
++    edgeWear, pieceVariation, pieceVariationRamps, kuwaharaMode, brushMode, valueGrouping } = normalizeRecipe(source)
+   const amount = (key: 'simplify' | 'relief' | 'dither') => {
+     const value = source[key]
+     return typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.min(100, value)) : m[key]
+@@ -90,6 +90,7 @@
+     heightPolarity, unifiedLight, flatBrickFallback, seamlessMode, paintingMode,
+     paletteMode, hueShift, delightUniform, splitMode, minSpan,
+     brickToneMode, oklabPaletteResize, smoothNoise, edgeWear, pieceVariation, pieceVariationRamps, kuwaharaMode,
++    brushMode, valueGrouping,
+     linearDownsample: source.linearDownsample === true,
+     palette: [...(isPalette(source.palette) ? source.palette : m.palette)],
+   }
+--- a/src/components/Workbench.tsx
++++ b/src/components/Workbench.tsx
+@@ -1,7 +1,7 @@
+ import { useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react'
+ import { ArrowLeftRight, Check, ChevronDown, ChevronLeft, ChevronRight, Columns2, Download, Expand, FileImage, FileJson, Grid3X3, Image as ImageIcon, LoaderCircle, LocateFixed, MoveHorizontal, MoveVertical, Paintbrush, RotateCcw, Scan, Settings2, SlidersHorizontal, Spline } from 'lucide-react'
+-import { artStylePatch, resizePalette, supportsPieceVariation, type ArtStyle, type KuwaharaMode } from '../../pipeline/engine.mjs'
+-import type { BrickToneMode, GrainAxis, Material, PaletteMode, Recipe, SplitMode, View } from '../types'
++import { artStylePatch, PAINTED_PALETTES, paletteVariantPatch, resizePalette, supportsPieceVariation, type ArtStyle, type KuwaharaMode } from '../../pipeline/engine.mjs'
++import { getRecipe, type BrickToneMode, type BrushMode, type GrainAxis, type Material, type PaletteMode, type Recipe, type SplitMode, type View } from '../types'
+ import { presets, references } from '../data/materials'
+ import { openRecipe } from '../lib/files'
+ import './workbench.css'
+@@ -148,18 +148,40 @@
+   { id: 'warcraft3', title: 'Warcraft III (pintado)' },
+ ] as const
+ 
+-function PaletteField({ recipe, displayPalette, onChange }: { recipe: Recipe; displayPalette?: string[]; onChange: (patch: Partial<Recipe>) => void }) {
++const samePalette = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((c, i) => c.toLowerCase() === b[i].toLowerCase())
++
++// "Pintada alt" copies the hand-authored hexes into recipe.palette (paletteMode "profile", usual splitAt),
++// so the exported recipe.json stays compatible without a new palette mode.
++function PaletteVariantField({ material, recipe, onChange }: { material: Material; recipe: Recipe; onChange: (patch: Partial<Recipe>) => void }) {
++  const painted = PAINTED_PALETTES[recipe.profile as keyof typeof PAINTED_PALETTES]
++  if (!painted) return null
++  const base = getRecipe(material)
++  const value = recipe.paletteMode !== 'extract' && samePalette(recipe.palette, painted) ? 'painted'
++    : samePalette(recipe.palette, base.palette) && recipe.paletteMode === base.paletteMode ? 'default' : 'custom'
++  return <span className="select-wrap palette-variant" title="Rampa do material ou a alternativa pintada de alto contraste com hue shift">
++    <select aria-label="Variante da paleta" value={value} onChange={e => {
++      if (e.target.value === 'painted') onChange(paletteVariantPatch(recipe.profile, 'painted')!)
++      else if (e.target.value === 'default') onChange({ palette: [...base.palette], splitAt: base.splitAt, paletteMode: base.paletteMode, hueShift: base.hueShift })
++    }}>
++      <option value="default">Padrão</option>
++      <option value="painted">Pintada alt</option>
++      {value === 'custom' && <option value="custom" disabled>Editada</option>}
++    </select><ChevronDown size={11} /></span>
++}
++
++function PaletteField({ material, recipe, displayPalette, onChange }: { material: Material; recipe: Recipe; displayPalette?: string[]; onChange: (patch: Partial<Recipe>) => void }) {
+   const shown = displayPalette && displayPalette.length === recipe.palette.length ? displayPalette : recipe.palette
+   const { splitAt } = recipe
+   const count = shown.length, cut = splitAt || Math.floor(count / 2)
+   const rows = count <= 8 ? [shown] : [shown.slice(0, cut), shown.slice(cut)]
+   return <div className="palette-field" role="group" aria-label="Rampa de cores">
+     <div className="field-heading"><span>{recipe.paletteMode === 'extract' ? 'Rampa extraída' : 'Rampa de cores'}</span>
++      <span className="palette-selects"><PaletteVariantField material={material} recipe={recipe} onChange={onChange} />
+       <span className="select-wrap color-count"><select aria-label="Quantidade de cores" value={count}
+         onChange={e => onChange(resizePalette(recipe, Number(e.target.value)))}>
+         {count < 8 && <option value={count}>{count} cores</option>}
+         {Array.from({ length: 9 }, (_, i) => <option key={i} value={i + 8}>{i + 8} cores</option>)}
+-      </select><ChevronDown size={11} /></span>
++      </select><ChevronDown size={11} /></span></span>
+     </div>
+     <div className="palette-strip">{rows.map((colors, row) => <div className="palette-row" key={row}>
+       {colors.map((hex, col) => {
+@@ -262,6 +284,12 @@
+             <option value="legacy">Legado (mapa de altura)</option>
+             <option value="balanced">Equilibrado (foto + altura)</option>
+           </select><ChevronDown size={12} /></span></label>}
++          <label className="field-stack span-full"><span>Modo das pinceladas</span><span className="select-wrap"><select aria-label="Modo das pinceladas" value={recipe.brushMode ?? 'legacy'}
++            title="Residual: base lavada por sub-rampa e marcas em 3 escalas que só aceitam pixels que se aproximam do tom alvo."
++            onChange={e => set({ brushMode: e.target.value as BrushMode })}>
++            <option value="legacy">Legado (2 escalas)</option>
++            <option value="residual">Residual (base lavada + 3 escalas)</option>
++          </select><ChevronDown size={12} /></span></label>
+           <label className="check-field" title="Aplica o polinômio quintic de Perlin no ruído periódico, eliminando vincos da grade em pressão, deriva e deformação.">
+             <input type="checkbox" checked={recipe.smoothNoise === true} onChange={e => set({ smoothNoise: e.target.checked })} /><span>Ruído suave (quintic)</span></label>
+           <label className="check-field" title="Aproxima as bordas opostas em uma faixa de 6%. Útil quando o recorte não repete sozinho; confira no mosaico.">
+@@ -298,6 +326,8 @@
+             <option value="kmeans2">Adaptativo (k-means 2)</option>
+             <option value="single">Rampa única</option>
+           </select><ChevronDown size={12} /></span></label>}
++          <div className="span-full"><RangeField name="Agrupamento de valores" value={recipe.valueGrouping ?? 0} onChange={valueGrouping => set({ valueGrouping })}
++            hint="Puxa a massa de cada sub-rampa para 2–3 tons médios dominantes e reserva os extremos para acentos reais (quinas, sombras, rejunte)." /></div>
+           <label className="range-field span-full" title="Faixa tonal mínima antes da normalização (0 = legado; 0.11 evita ampliar ruído em superfícies quase lisas).">
+             <span className="field-heading"><span>Limite de contraste</span><output>{minSpanValue.toFixed(2)}</output></span>
+             <input type="range" min="0" max="30" value={Math.round(minSpanValue * 100)} aria-label="Limite de contraste"
+@@ -308,7 +338,7 @@
+         </div>
+         <RecipeInput key={material.id} material={material} onApply={next => { clearStyle(); onChange(next); notify('Receita aplicada ao material.') }} />
+       </details>
+-      <PaletteField recipe={recipe} displayPalette={displayPalette} onChange={set} />
++      <PaletteField material={material} recipe={recipe} displayPalette={displayPalette} onChange={set} />
+       <button className="button button-primary export-button" onClick={onExport} disabled={busy}>{busy ? <LoaderCircle size={16} className="spin" /> : <Download size={16} />}{busy ? 'Processando…' : 'Exportar textura'}</button>
+     </div>
+   </aside>
+--- a/src/components/workbench.css
++++ b/src/components/workbench.css
+@@ -148,6 +148,8 @@
+ .recipe-input p { margin-top: 5px; font-size: 12px; color: #ffb18c; }
+ .inspector-body .palette-field { padding: 0; border: 0; }
+ .color-count select { font-size: 11px; padding-block: 4px; }
++.palette-selects { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
++.palette-variant select { font-size: 11px; padding-block: 4px; }
+ .palette-strip { margin-top: 9px; gap: 4px; }
+ .palette-row { gap: 4px; }
+ .palette-row label { height: 25px; }
+@@ -218,6 +220,7 @@
+   .paint-controls input::-webkit-slider-thumb { width: 14px; height: 14px; margin-top: -5px; }
+   .paint-controls input::-moz-range-thumb { width: 14px; height: 14px; }
+   .color-count select { font-size: 11px; padding: 5px 22px 5px 8px; }
++  .palette-variant select { font-size: 11px; padding: 5px 22px 5px 8px; }
+   .palette-row label { height: 28px; }
+ }
+ @media (max-width: 485px) {
+--- a/scripts/smoke-test.mjs
++++ b/scripts/smoke-test.mjs
+@@ -9,7 +9,7 @@
+ import { unzipSync } from 'fflate';
+ import { createServer, preview } from 'vite';
+ import { decodeFile, encodeTile } from '../pipeline/cli.mjs';
+-import { normalizeRecipe, periodicNoise, resizePalette, stylize } from '../pipeline/engine.mjs';
++import { isPalette, normalizeRecipe, PAINTED_PALETTES, paletteVariantPatch, periodicNoise, resizePalette, stylize } from '../pipeline/engine.mjs';
+ import { checkGpl, checkMosaic, checkPng, sha256 } from './check-output.mjs';
+ 
+ const localServer = { host: '127.0.0.1', port: 0, open: false };
+@@ -17,7 +17,7 @@
+ await fs.mkdir('artifacts', { recursive: true });
+ const results = [];
+ const pass = (name) => { results.push(name); console.log('PASS', name); };
+-const artDefaults = { edgeWear: 0, pieceVariation: 0, pieceVariationRamps: 4, kuwaharaMode: 'legacy' };
++const artDefaults = { edgeWear: 0, pieceVariation: 0, pieceVariationRamps: 4, kuwaharaMode: 'legacy', brushMode: 'legacy', valueGrouping: 0 };
+ 
+ async function checkArtDirection(scan, n) {
+   const palette = Array.from({ length: 16 }, (_, i) => '#' + i.toString(16).repeat(6));
+@@ -169,6 +169,243 @@
+   } finally { await fs.rm(dir, { recursive: true, force: true }); }
+ }
+ 
++// Opt-in painted upgrades: brushMode "residual", valueGrouping and the painted alternative palettes.
++async function checkPaintedUpgrades() {
++  const presets = JSON.parse(await fs.readFile('pipeline/presets.json', 'utf8'));
++  const brickPreset = presets.find(p => p.id === 'brick');
++  const makeScan = side => fn => {
++    const w2 = side * 2, data = new Uint8ClampedArray(w2 * w2 * 4);
++    for (let y = 0; y < w2; y++) for (let x = 0; x < w2; x++) {
++      const c = fn(x / 2, y / 2);
++      data.set(typeof c === 'number' ? [c, c, c, 255] : c, (y * w2 + x) * 4);
++    }
++    return data;
++  };
++  const hash = (x, y) => {
++    let h = Math.imul(Math.floor(x) * 374761393 + Math.floor(y) * 668265263, 1274126177);
++    h = Math.imul(h ^ (h >>> 13), 1274126177);
++    return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
++  };
++  // Periodic running-bond brick with speckled faces (the "pontinhos") and a recessed mortar web.
++  const n = 256, scan = makeScan(n), courses = 8, ch = n / courses, cw = n / 4;
++  const cellOf = (x, y) => {
++    const row = Math.floor(y / ch), bx = (x + (row & 1) * cw * 0.5) % n;
++    const ly = y % ch, lx = bx % cw;
++    const mortar = ly < 3 || lx < 3;
++    const inner = ly >= 6 && ly < ch - 3 && lx >= 6 && lx < cw - 3;
++    return { row, col: Math.floor(bx / cw), mortar, inner };
++  };
++  const brickColor = (x, y) => {
++    const { row, col, mortar } = cellOf(x, y);
++    const speck = (hash(x * 2, y * 2) - 0.5) * 46, wave = 10 * Math.sin(x * Math.PI / 16) * Math.cos(y * Math.PI / 32);
++    if (mortar) return [64 + speck * 0.2, 58 + speck * 0.2, 54 + speck * 0.2, 255];
++    const tone = ((row * 7 + col * 13) % 5) / 4;
++    return [150 + tone * 40 + speck + wave, 96 + tone * 22 + speck * 0.6 + wave, 70 + tone * 14 + speck * 0.4, 255];
++  };
++  const brickHeight = (x, y) => cellOf(x, y).mortar ? 30 : 170 + 40 * ((cellOf(x, y).row * 3 + cellOf(x, y).col) % 3) / 2;
++  const rgb = scan(brickColor), height = scan(brickHeight);
++  const faceInner = new Uint8Array(n * n), mortarCore = new Uint8Array(n * n);
++  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
++    const c = cellOf(x, y), ly = y % ch, bx = (x + (c.row & 1) * cw * 0.5) % n, lx = bx % cw;
++    faceInner[y * n + x] = c.inner ? 1 : 0;
++    mortarCore[y * n + x] = (ly === 1 || lx === 1) ? 1 : 0;
++  }
++  const base = { ...brickPreset, size: n, heightPolarity: 'normal', seamlessMode: 'periodic' };
++  const run = (opts, color = rgb, h = height) => stylize(color, h, { ...base, ...opts });
++  const at = (x, y) => ((y + n) % n) * n + ((x + n) % n);
++  // Pixels in 1-4 px same-index components (4-connected, wrapped) and index changes between face neighbors.
++  const islandShare = (idx, region) => {
++    const seen = new Uint8Array(n * n), queue = new Int32Array(n * n);
++    let small = 0, total = 0;
++    for (let start = 0; start < n * n; start++) {
++      if (seen[start]) continue;
++      let size = 1, inside = region[start];
++      seen[start] = 1; queue[0] = start;
++      for (let head = 0; head < size; head++) {
++        const i = queue[head], x = i % n, y = (i - x) / n;
++        for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
++          const q = at(x + dx, y + dy);
++          if (!seen[q] && idx[q] === idx[start]) { seen[q] = 1; queue[size++] = q; inside += region[q]; }
++        }
++      }
++      total += inside;
++      if (size <= 4) small += inside;
++    }
++    return 100 * small / Math.max(1, total);
++  };
++  const faceNoise = idx => {
++    let changes = 0;
++    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
++      const i = y * n + x;
++      if (!faceInner[i]) continue;
++      if (faceInner[at(x + 1, y)] && idx[at(x + 1, y)] !== idx[i]) changes++;
++      if (faceInner[at(x, y + 1)] && idx[at(x, y + 1)] !== idx[i]) changes++;
++    }
++    return changes;
++  };
++  // Wrap seam vs interior boundaries with the same brick geometry (every course and every brick):
++  // a periodic tile gives ~1, a seam in the 3x3 mosaic gives much more.
++  const seamRatio = pixels => {
++    const d = (i, j) => Math.abs(pixels[i * 4] - pixels[j * 4]) + Math.abs(pixels[i * 4 + 1] - pixels[j * 4 + 1]) + Math.abs(pixels[i * 4 + 2] - pixels[j * 4 + 2]);
++    let seam = 0, inner = 0, rows = 0;
++    for (let k = 0; k < n; k++) seam += d((n - 1) * n + k, k) + d(k * n + n - 1, k * n);
++    for (let b = ch; b < n; b += ch, rows++) for (let k = 0; k < n; k++) inner += d((b - 1) * n + k, b * n + k);
++    let cols = 0, innerCols = 0;
++    for (let b = cw; b < n; b += cw, cols++) for (let k = 0; k < n; k++) innerCols += d(k * n + b - 1, k * n + b);
++    return seam / Math.max(1, inner / rows + innerCols / cols);
++  };
++
++  // 1. brushMode "residual".
++  const legacy = run({});
++  assert.deepEqual(run({ brushMode: 'legacy' }), legacy, 'Explicit legacy brush mode changed the output');
++  const t0 = performance.now();
++  const residual = run({ brushMode: 'residual' });
++  const residualMs = performance.now() - t0;
++  assert.deepEqual(run({ brushMode: 'residual' }), residual, 'Residual brush is not deterministic');
++  assert.notDeepEqual(residual.indices, legacy.indices, 'Residual brush had no effect');
++  assert(residual.indices.every(v => v >= 0 && v < base.palette.length), 'Residual brush escaped [0, top]');
++  assert.deepEqual(run({ brushMode: 'residual', strokes: 0 }), run({ strokes: 0 }), 'Residual mode acted without strokes');
++  assert.deepEqual(run({ brushMode: 'residual', paintingMode: 'off' }), run({ paintingMode: 'off' }), 'Residual mode acted with painting off');
++  const legacySeam = seamRatio(legacy.pixels), residualSeam = seamRatio(residual.pixels);
++  assert(residualSeam < 1.5 && residualSeam <= legacySeam * 1.25 + 0.1, `Residual brush opened a 3x3 seam (${residualSeam.toFixed(2)} vs ${legacySeam.toFixed(2)})`);
++  const islands = { legacy: islandShare(legacy.indices, faceInner), residual: islandShare(residual.indices, faceInner) };
++  const noise = { legacy: faceNoise(legacy.indices), residual: faceNoise(residual.indices) };
++  assert(islands.residual < islands.legacy, `Residual brush did not reduce face islands (${islands.residual.toFixed(2)}% vs ${islands.legacy.toFixed(2)}%)`);
++  assert(noise.residual < noise.legacy, `Residual brush did not reduce internal face noise (${noise.residual} vs ${noise.legacy})`);
++  // Same picture without dithering: the wash itself must leave cleaner planes.
++  const dry = { dither: 0 };
++  const dryLegacy = run(dry).indices, dryResidual = run({ ...dry, brushMode: 'residual' }).indices;
++  assert(faceNoise(dryResidual) < faceNoise(dryLegacy), 'Residual wash did not clean the undithered faces');
++
++  // Periodicity: a wrapped input gives the wrapped output of the same marks on all four tile edges.
++  const shift = fn => scan((x, y) => fn((x + n / 2) % n, (y + n / 2) % n));
++  const half = run({ brushMode: 'residual', seamless: false }, shift(brickColor), shift(brickHeight));
++  assert(seamRatio(half.pixels) < 1.5, 'Residual brush is not periodic across the tile boundary');
++
++  // Sub-ramps and solid joints (128 px fixtures shared with checkEffects()).
++  const m = 128, scan128 = makeScan(m);
++  const gray = Array.from({ length: 16 }, (_, i) => '#' + i.toString(16).repeat(6));
++  const plain = (color, h, opts) => stylize(color, h, { size: m, profile: 'plaster', palette: gray, relief: 0, simplify: 0, dither: 0, ...opts }).indices;
++  const joint = scan128(x => x < 25 ? 25 : x >= 64 && x < 65 ? 100 : 220), jointH = scan128(x => x > 60 && x < 68 ? 55 : 255);
++  const paintAll = { grout: 100, ao: 100, brush: 100, dither: 100, strokes: 100, ink: 100, volume: 100 };
++  const jLegacy = plain(joint, jointH, paintAll), jResidual = plain(joint, jointH, { ...paintAll, brushMode: 'residual' });
++  for (let x = 64; x < jResidual.length; x += m) {
++    assert(jResidual[x] === 0 && jResidual[x - 1] > 0 && jResidual[x + 1] > 0, 'Residual brush broke the 1px grout');
++    assert.equal(jResidual[x], jLegacy[x], 'Residual brush changed a joints === 2 pixel');
++  }
++  const metal = presets.find(r => r.id === 'metal');
++  const rust = scan128(x => x < m / 2 ? 50 : [230, 80, 10, 255]);
++  for (const count of [12, 13]) {
++    const { palette: colors, splitAt: mid } = resizePalette(metal, count);
++    const painted = plain(rust, null, { profile: 'metal', palette: colors, splitAt: mid, strokes: 100, ink: 100, volume: 100, brushMode: 'residual' });
++    assert(painted.every((v, i) => v < count && (v < mid) === (i % m < m / 2)), 'Residual paint escaped its sub-ramp');
++  }
++  const woodPlanks = plain(scan128(() => 0), null, { profile: 'wood', grain: 85, grainAxis: 'y', strokes: 85, ink: 55, brushMode: 'residual' });
++  let along = 0, across = 0;
++  for (let y = 8; y < 56; y++) for (let x = 0; x < m - 1; x++) {
++    if (woodPlanks[y * m + x] !== woodPlanks[(y + 1) * m + x]) along++;
++    if (woodPlanks[y * m + x] !== woodPlanks[y * m + x + 1]) across++;
++  }
++  assert(along <= 0.65 * across || along + across === 0, 'Residual wood strokes lost the fiber direction');
++  pass(`brushMode residual: deterministic, periodic (seam ${residualSeam.toFixed(2)}x vs ${legacySeam.toFixed(2)}x), clamped, joints === 2 intact; face islands ${islands.residual.toFixed(2)}% vs ${islands.legacy.toFixed(2)}%, face noise ${noise.residual} vs ${noise.legacy}; ${residualMs.toFixed(1)} ms at ${n}px`);
++
++  // 2. valueGrouping.
++  const top = base.palette.length - 1;
++  const stats = idx => {
++    const counts = new Array(top + 1).fill(0);
++    let faces = 0, extreme = 0, mortarDark = 0, mortarTotal = 0;
++    for (let i = 0; i < n * n; i++) {
++      if (mortarCore[i]) { mortarTotal++; if (idx[i] <= 1) mortarDark++; }
++      if (!faceInner[i]) continue;
++      faces++; counts[idx[i]]++;
++      if (idx[i] === 0 || idx[i] === top) extreme++;
++    }
++    const dominant = counts.slice(1, top).sort((a, b) => b - a).slice(0, 3).reduce((a, b) => a + b, 0);
++    return { extreme: 100 * extreme / faces, dominant: 100 * dominant / faces, mortar: 100 * mortarDark / mortarTotal };
++  };
++  for (const brushMode of ['legacy', 'residual']) {
++    const plainRun = run({ brushMode });
++    assert.deepEqual(run({ brushMode, valueGrouping: 0 }), plainRun, 'valueGrouping 0 is not inert');
++    const grouped = run({ brushMode, valueGrouping: 70 });
++    assert.deepEqual(run({ brushMode, valueGrouping: 70 }), grouped, 'valueGrouping is not deterministic');
++    assert(grouped.indices.every(v => v >= 0 && v <= top));
++    const before = stats(plainRun.indices), after = stats(grouped.indices);
++    assert(after.extreme < before.extreme * 0.8, `${brushMode}: grouping kept the extremes (${after.extreme.toFixed(2)}% vs ${before.extreme.toFixed(2)}%)`);
++    assert(after.dominant > before.dominant, `${brushMode}: grouping did not raise the 2-3 middle tones (${after.dominant.toFixed(1)}% vs ${before.dominant.toFixed(1)}%)`);
++    assert(after.mortar >= before.mortar - 2, `${brushMode}: grouping erased the mortar (${after.mortar.toFixed(1)}% vs ${before.mortar.toFixed(1)}%)`);
++    pass(`valueGrouping 70 (${brushMode}): face extremes ${before.extreme.toFixed(2)}% -> ${after.extreme.toFixed(2)}%, 3 middle tones ${before.dominant.toFixed(1)}% -> ${after.dominant.toFixed(1)}%, dark mortar ${before.mortar.toFixed(1)}% -> ${after.mortar.toFixed(1)}%`);
++  }
++  // Accents: 1px grout, cast shadows and lit edge wear keep their extremes.
++  const jGrouped = plain(joint, jointH, { ...paintAll, valueGrouping: 100 });
++  for (let x = 64; x < jGrouped.length; x += m) assert(jGrouped[x] === 0 && jGrouped[x - 1] > 0 && jGrouped[x + 1] > 0, 'Value grouping broke the 1px grout');
++  const midGrey = scan128((x, y) => ((x + y) & 1) ? 140 : 142);
++  const pitStep = scan128((x, y) => x >= 32 && x < 96 && y >= 32 && y < 96 ? 40 : 220);
++  const cast = plain(midGrey, pitStep, { volume: 100, valueGrouping: 100 });
++  assert(cast[33 * m + 33] < cast[94 * m + 94], 'Value grouping removed the cast shadow');
++  const ridge = t => t >= 12 && t < 40 ? 205 : 55, ridgeX = scan128(x => ridge(x)), flat = scan128(() => 128);
++  const wear = { edgeWear: 100, heightPolarity: 'normal', unifiedLight: true };
++  const worn = plain(flat, ridgeX, { ...wear, valueGrouping: 100 }), matte = plain(flat, ridgeX, { valueGrouping: 100 });
++  assert(worn[22 * m + 13] > matte[22 * m + 13], 'Value grouping removed the lit edge wear');
++  pass('valueGrouping keeps 1px grout, cast shadows and edge wear as accents');
++
++  // 3. Painted alternative palettes.
++  const expected = { brick: 12, stone: 16, wood: 12, tile: 8, metal: 12, plaster: 8 };
++  assert.deepEqual(Object.keys(PAINTED_PALETTES).sort(), Object.keys(expected).sort());
++  for (const [profile, length] of Object.entries(expected)) {
++    const colors = PAINTED_PALETTES[profile];
++    assert(isPalette([...colors]) && colors.length === length, `${profile}: invalid painted palette`);
++    const patch = paletteVariantPatch(profile, 'painted');
++    assert.deepEqual(patch.palette, [...colors]);
++    assert.equal(patch.paletteMode, 'profile');
++    assert.equal(patch.splitAt, { stone: 8, metal: 6 }[profile] ?? 0);
++    assert.equal(normalizeRecipe({ profile, ...patch }).splitAt, patch.splitAt, `${profile}: splitAt not kept`);
++    assert.equal(paletteVariantPatch(profile, 'default'), null);
++    const preset = presets.find(p => p.id === profile);
++    assert.notDeepEqual(preset.palette, patch.palette, `${profile}: preset must keep its own ramp`);
++  }
++  assert.deepEqual([PAINTED_PALETTES.brick[0], PAINTED_PALETTES.stone[8], PAINTED_PALETTES.metal[6], PAINTED_PALETTES.plaster.at(-1)],
++    ['#241e32', '#122526', '#40222f', '#fff1ce']);
++  assert.throws(() => paletteVariantPatch('brick', 'bad'), /Invalid --palette-variant/);
++  const splitRust = scan128(x => x < m / 2 ? 50 : [230, 80, 10, 255]);
++  for (const profile of ['stone', 'metal']) {
++    const patch = paletteVariantPatch(profile, 'painted');
++    const out = stylize(splitRust, null, { size: m, profile, ...patch, relief: 0, simplify: 0, dither: 0, strokes: 60, volume: 40 });
++    assert(out.indices.every(v => v < patch.palette.length));
++    const used = new Set(out.indices.map(v => v < patch.splitAt ? 0 : 1));
++    if (profile === 'metal') assert.equal(used.size, 2, 'Painted metal lost a sub-ramp');
++  }
++
++  const dir = await fs.mkdtemp(path.join(tmpdir(), 'texellab-painted-'));
++  const exec = promisify(execFile), recipeFile = path.join(dir, 'recipe.json'), png = path.join(dir, 'illustrated.png');
++  const cli = (id, ...args) => exec(process.execPath, ['pipeline/cli.mjs', '--input', `public/materials/${id}/original.jpg`,
++    '--height', `public/materials/${id}/height.jpg`, '--preset', id, '--size', '128', '--out', dir, ...args]);
++  try {
++    for (const id of ['stone', 'brick']) {
++      await cli(id, '--palette-variant', 'painted', '--brush-mode', 'residual', '--value-grouping', '40');
++      const saved = JSON.parse(await fs.readFile(recipeFile, 'utf8'));
++      assert.deepEqual([saved.palette, saved.paletteMode, saved.splitAt, saved.brushMode, saved.valueGrouping],
++        [[...PAINTED_PALETTES[id]], 'profile', id === 'stone' ? 8 : 0, 'residual', 40]);
++      const [rgbIn, heightIn] = await Promise.all(['original.jpg', 'height.jpg'].map(file => decodeFile(`public/materials/${id}/${file}`, saved)));
++      const result = stylize(rgbIn, heightIn, saved);
++      const checked = await checkPng(png, { size: 128, palette: saved.palette });
++      assert.equal(checked.sha256Rgba, sha256(result.pixels), `${id}: CLI painted render differs from the engine`);
++      await cli(id, '--recipe', recipeFile);
++      assert.equal(sha256(await fs.readFile(png)), checked.sha256Png, `${id}: painted recipe.json did not replay the PNG`);
++    }
++    await cli('wood', '--palette-variant', 'default');
++    const kept = JSON.parse(await fs.readFile(recipeFile, 'utf8'));
++    assert.deepEqual(kept.palette, presets.find(p => p.id === 'wood').palette);
++    assert(!('brushMode' in kept) && !('valueGrouping' in kept), 'CLI wrote new fields without their flags');
++    await cli('metal', '--palette-variant', 'painted', '--colors', '14');
++    const resized = JSON.parse(await fs.readFile(recipeFile, 'utf8'));
++    assert.deepEqual([resized.palette.length, resized.splitAt, resized.palette[0], resized.palette[7]], [14, 7, PAINTED_PALETTES.metal[0], PAINTED_PALETTES.metal[6]]);
++    for (const flags of [['--palette-variant', 'bad'], ['--palette-variant'], ['--brush-mode', 'wet'], ['--brush-mode'],
++      ['--value-grouping', '101'], ['--value-grouping', '-1'], ['--value-grouping', '']])
++      await assert.rejects(cli('brick', ...flags), /Invalid/);
++    pass('Six painted palettes validate, keep splitAt 8/6, and --palette-variant/--brush-mode/--value-grouping render, validate and replay');
++  } finally { await fs.rm(dir, { recursive: true, force: true }); }
++}
++
+ async function checkNewRecipeFeatures() {
+   const presets = JSON.parse(await fs.readFile('pipeline/presets.json', 'utf8'));
+   const n = 64, w = n * 2;
+@@ -606,6 +843,7 @@
+ 
+   await checkArtDirection(scan, n);
+   await checkCliStyles();
++  await checkPaintedUpgrades();
+ 
+   // 5. Regression: 18/18 baselines (2.0, 2.1, 2.2) + 6/6 presets (2.6) bit-for-bit identical when new fields are absent.
+   for (const version of ['2.0', '2.1', '2.2']) {
+@@ -990,6 +1228,46 @@
+   await page.getByRole('button', { name: 'Restaurar parâmetros', exact: true }).click();
+   pass('Opt-in JSON fields round-trip, periodic mosaics export, and the explicit paint switch retains amounts');
+ 
++  // Painted alternative palette, residual brush and value grouping from the UI, with a recipe.json round-trip.
++  const variantPicker = page.getByLabel('Variante da paleta');
++  assert.equal(await variantPicker.inputValue(), 'default');
++  await variantPicker.selectOption('painted');
++  await rendered();
++  assert.deepEqual(await readPalette(), [...PAINTED_PALETTES.brick]);
++  await page.getByLabel('Modo das pinceladas').selectOption('residual');
++  await slider('Agrupamento de valores').fill('45');
++  const paintedView = await snapshot();
++  await page.getByRole('button', { name: 'Exportar textura', exact: true }).click();
++  await page.getByRole('radio', { name: /Pacote completo/ }).check();
++  const paintedZip = unzipSync(await download('browser-painted', page.getByRole('button', { name: 'Baixar ZIP' }), '.zip'));
++  const paintedRecipe = JSON.parse(text(paintedZip['recipe.json']));
++  assert.deepEqual([paintedRecipe.palette, paintedRecipe.paletteMode, paintedRecipe.splitAt, paintedRecipe.brushMode, paintedRecipe.valueGrouping],
++    [[...PAINTED_PALETTES.brick], 'profile', 0, 'residual', 45]);
++  await checkPng(paintedZip['illustrated.png'], paintedRecipe);
++  await assertStudyRender({ ...paintedRecipe, id: 'brick' });
++  await importRecipe({ ...paintedRecipe, brushMode: 'wet' });
++  await page.getByRole('alert').filter({ hasText: 'brushMode' }).waitFor();
++  await importRecipe({ ...paintedRecipe, valueGrouping: 140 });
++  await page.getByRole('alert').filter({ hasText: 'valueGrouping' }).waitFor();
++  await variantPicker.selectOption('default');
++  await rendered();
++  assert.deepEqual(await readPalette(), materials[0].palette);
++  await importRecipe(paintedRecipe);
++  assert.equal(await snapshot(), paintedView, 'The painted recipe.json did not restore the pixels');
++  assert.equal(await variantPicker.inputValue(), 'painted');
++  assert.equal(await page.getByLabel('Modo das pinceladas').inputValue(), 'residual');
++  assert.equal(await slider('Agrupamento de valores').inputValue(), '45');
++  await page.getByRole('button', { name: 'Restaurar parâmetros', exact: true }).click();
++  await page.getByRole('button', { name: 'Abrir Pedra com musgo', exact: true }).click();
++  await variantPicker.selectOption('painted');
++  await rendered();
++  assert.deepEqual(await page.locator('.palette-row').evaluateAll(rows => rows.map(row => row.childElementCount)), [8, 8]);
++  const paintedStone = await page.evaluate(() => JSON.parse(localStorage.getItem('texellab.2.recipes')).stone);
++  assert.deepEqual([paintedStone.palette, paintedStone.splitAt, paintedStone.paletteMode], [[...PAINTED_PALETTES.stone], 8, 'profile']);
++  await page.getByRole('button', { name: 'Restaurar parâmetros', exact: true }).click();
++  await page.getByRole('button', { name: 'Abrir Tijolo aparente', exact: true }).click();
++  pass('UI painted palette (brick + stone splitAt 8), residual brush and value grouping match the CLI and round-trip through recipe.json');
++
+   await slider('Traço vivo').fill('37');
+   const beforeStyle = await snapshot();
+   const stylePicker = page.getByLabel('Direção de arte');
+--- a/README.md
++++ b/README.md
+@@ -58,6 +58,18 @@
+ | `pieceVariation` | `0..100` varia o croma em OKLab entre peças de `brick`, `stone` ou `wood`, inclusive em pedra cinza. Usa os blocos do volume mesmo que o volume esteja desligado. No CLI: `--piece-variation`. | `0` |
+ | `pieceVariationRamps` | `2` usa base + quente; `4` usa base, quente, fria e apagada. No CLI: `--piece-variation-ramps`. | `4` |
+ | `kuwaharaMode` | `"soft4"` mistura os mesmos quatro quadrantes por custo, reduzindo ilhas quando há empate. `"legacy"` preserva melhor padrões geométricos finos, como o azulejo de 128 px. No CLI: `--kuwahara-mode`. | `"legacy"` |
++| `brushMode` | `"residual"` troca as pinceladas legadas (com `strokes > 0`) por uma base lavada por sub-rampa (difusão periódica que não cruza grupos nem `joints === 2`) e marcas em 3 escalas guiadas pelo fluxo e pelo erro residual `|T − C| · (0.72 + 0.28 · accent)`: a larga cobre os planos, a média só atua com erro ≥ 0.55 tom e a fina com erro ≥ 0.76. Uma marca só é aceita no pixel se o aproximar do alvo. Em **Ajustes avançados > Acabamento > Modo das pinceladas**. No CLI: `--brush-mode`. | `"legacy"` |
++| `valueGrouping` | `0..100` comprime as caudas do tom contínuo de cada sub-rampa em direção a 2–3 tons médios dominantes, com atração parcial aos degraus centrais (sem banding duro). Rejunte (`joints`), degraus fortes do tom sem pintura, AO forte, sombra projetada, desgaste de aresta, recessos do mapa de altura e modos secundários populosos (rejunte sem mapa, motivo do azulejo) mantêm seus extremos. Em **Ajustes avançados > Cor e extração**. No CLI: `--value-grouping`. | `0` |
++
++## Paletas pintadas alternativas
++
++`PAINTED_PALETTES` (exportado por `pipeline/engine.mjs`) traz uma rampa manual de alto contraste com hue shift (sombra fria, luz quente) para cada perfil: `brick` 12, `stone` 16 (`splitAt: 8`), `wood` 12, `tile` 8, `metal` 12 (`splitAt: 6`) e `plaster` 8 cores. `pipeline/presets.json` não muda. Na interface, o seletor **Padrão / Pintada alt** ao lado de **Rampa de cores** copia os hexes para `recipe.palette` com `paletteMode: "profile"` e o `splitAt` usual, então o `recipe.json` continua compatível sem um novo modo de paleta. No CLI:
++
++```sh
++node pipeline/cli.mjs --input public/materials/brick/original.jpg --height public/materials/brick/height.jpg --preset brick --palette-variant painted --brush-mode residual --value-grouping 45 --out resultado
++```
++
++`--palette-variant default` mantém a rampa do preset ou da receita. `--colors` redimensiona a variante pintada respeitando as sub-rampas.
+ 
+ ## Direção de arte
+ 

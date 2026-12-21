@@ -38,6 +38,9 @@ O mapa de altura é opcional e deve estar alinhado ao albedo. Sem ele, o relevo 
 | `calm` | `--calm` | 0..100 | Zona morta: limiar de 0 a 0,10 em OKLab abaixo do qual a superfície é achatada. |
 | `simplify` | `--simplify` | 0..100 | Raio do Kuwahara. |
 | `kuwaharaMode` | `--kuwahara-mode` | legacy/soft4 | `"legacy"` (padrão) escolhe o melhor quadrante. `"soft4"` combina as quatro médias para suavizar empates. |
+| `brushMode` | `--brush-mode` | legacy/residual | `"residual"` (com `strokes > 0`): base lavada por sub-rampa + pinceladas larga/média/fina guiadas pelo erro residual. Padrão `"legacy"`. |
+| `valueGrouping` | `--value-grouping` | 0..100 | Agrupa a massa de cada sub-rampa em 2–3 tons médios e reserva os extremos para acentos. Padrão 0. |
+| `palette` (variante) | `--palette-variant` | default/painted | `painted` copia a rampa pintada alternativa do perfil para `palette`, com `paletteMode: "profile"` e `splitAt` 8 (stone) / 6 (metal). `default` mantém a rampa atual. |
 | `grain`, `grainAxis` | `--grain`, `--grain-axis` | 0..100, auto/x/y/local | Janela até 5× mais longa na fibra. Local acompanha a tangente de cada borda. |
 | `relief` | `--relief` | 0..100 | Luz nas quinas do mapa de altura. |
 | `ao` | `--ao` | 0..100 | Sombra macia nas concavidades, independente de relevo e rejunte. |
@@ -89,6 +92,8 @@ Acrescente estes campos a uma receita existente e abra o arquivo na interface ou
 | `pieceVariation` | `0` | Aplica deslocamentos suaves em `(a, b)` de OKLab à rampa fixa ou extraída, com `L` constante antes da conversão para sRGB. É mais discreto em `wood` e não depende de croma inicial para distinguir pedra cinza. Ignorado em `metal`, `plaster` e `tile`. |
 | `pieceVariationRamps` | `4` | A rampa por peça usa o mesmo hash geométrico desembrulhado do volume; não depende da posição do bloco no tile. A receita guarda só a paleta base, e a GPL inclui as rampas geradas para a edição. |
 | `kuwaharaMode` | `"legacy"` | Sem novas amostras, `"soft4"` calcula a média com peso `1 / (0.0004 + max(0, custo))²` para cada janela. Usa exatamente o mesmo custo e a mesma orientação do modo legado, inclusive em veios locais. |
+| `brushMode` | `"legacy"` | `"residual"` substitui só as pinceladas (`paintStrokes`): (a) base lavada `C` por difusão periódica do alvo contínuo `T` com guia de faixa mascarado, sem cruzar `groups` nem `joints === 2`; (b) marcas determinísticas larga → média → fina ao longo do fluxo (mais alongadas na fibra em `wood`); a média só toca pixels com `|T − C| · (0.72 + 0.28 · accent) >= 0.55` e a fina com `>= 0.76` (`accent` = 1 fora de blocos); (c) cada pixel só aceita a marca se `|T − nova| < |T − atual|` (logo também `< |T − C|`), com clamp em `[0, tops[group]]`. `overpaintBoundaries`, `castShadows` e `drawInk` seguem logo depois. |
+| `valueGrouping` | `0` | Depois da pintura e antes da quantização/dither, por sub-rampa: mediana e quartis ponderados definem um núcleo de 2–3 degraus centrais; as caudas são comprimidas com ganho `1 − 0.72·v` e o núcleo recebe atração parcial `0.3·v` ao degrau mais próximo. Proteção (0..1) para `joints`, degraus fortes do tom sem pintura, AO forte, sombra projetada, desgaste de aresta, recessos do mapa e modos secundários com ≥ 10% da massa. O guia de `shadeBlocks`/`drawInk` não muda. |
 
 ## Etapas
 

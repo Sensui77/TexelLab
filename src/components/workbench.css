@@ -148,6 +148,8 @@
 .recipe-input p { margin-top: 5px; font-size: 12px; color: #ffb18c; }
 .inspector-body .palette-field { padding: 0; border: 0; }
 .color-count select { font-size: 11px; padding-block: 4px; }
+.palette-selects { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.palette-variant select { font-size: 11px; padding-block: 4px; }
 .palette-strip { margin-top: 9px; gap: 4px; }
 .palette-row { gap: 4px; }
 .palette-row label { height: 25px; }
@@ -218,6 +220,7 @@
   .paint-controls input::-webkit-slider-thumb { width: 14px; height: 14px; margin-top: -5px; }
   .paint-controls input::-moz-range-thumb { width: 14px; height: 14px; }
   .color-count select { font-size: 11px; padding: 5px 22px 5px 8px; }
+  .palette-variant select { font-size: 11px; padding: 5px 22px 5px 8px; }
   .palette-row label { height: 28px; }
 }
 @media (max-width: 485px) {

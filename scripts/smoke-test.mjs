@@ -9,7 +9,7 @@ import sharp from 'sharp';
 import { unzipSync } from 'fflate';
 import { createServer, preview } from 'vite';
 import { decodeFile, encodeTile } from '../pipeline/cli.mjs';
-import { normalizeRecipe, periodicNoise, resizePalette, stylize } from '../pipeline/engine.mjs';
+import { isPalette, normalizeRecipe, PAINTED_PALETTES, paletteVariantPatch, periodicNoise, resizePalette, stylize } from '../pipeline/engine.mjs';
 import { checkGpl, checkMosaic, checkPng, sha256 } from './check-output.mjs';
 
 const localServer = { host: '127.0.0.1', port: 0, open: false };
@@ -17,7 +17,7 @@ let built;
 await fs.mkdir('artifacts', { recursive: true });
 const results = [];
 const pass = (name) => { results.push(name); console.log('PASS', name); };
-const artDefaults = { edgeWear: 0, pieceVariation: 0, pieceVariationRamps: 4, kuwaharaMode: 'legacy' };
+const artDefaults = { edgeWear: 0, pieceVariation: 0, pieceVariationRamps: 4, kuwaharaMode: 'legacy', brushMode: 'legacy', valueGrouping: 0 };
 
 async function checkArtDirection(scan, n) {
   const palette = Array.from({ length: 16 }, (_, i) => '#' + i.toString(16).repeat(6));
@@ -166,6 +166,243 @@ async function checkCliStyles() {
       ['--piece-variation', '-1'], ['--piece-variation'], ['--piece-variation-ramps', '3'], ['--kuwahara-mode', 'soft']])
       await assert.rejects(run('brick', ...flags), /Invalid/);
     pass('Art-direction CLI flags validate and override the shortcut without changing the base ramp');
+  } finally { await fs.rm(dir, { recursive: true, force: true }); }
+}
+
+// Opt-in painted upgrades: brushMode "residual", valueGrouping and the painted alternative palettes.
+async function checkPaintedUpgrades() {
+  const presets = JSON.parse(await fs.readFile('pipeline/presets.json', 'utf8'));
+  const brickPreset = presets.find(p => p.id === 'brick');
+  const makeScan = side => fn => {
+    const w2 = side * 2, data = new Uint8ClampedArray(w2 * w2 * 4);
+    for (let y = 0; y < w2; y++) for (let x = 0; x < w2; x++) {
+      const c = fn(x / 2, y / 2);
+      data.set(typeof c === 'number' ? [c, c, c, 255] : c, (y * w2 + x) * 4);
+    }
+    return data;
+  };
+  const hash = (x, y) => {
+    let h = Math.imul(Math.floor(x) * 374761393 + Math.floor(y) * 668265263, 1274126177);
+    h = Math.imul(h ^ (h >>> 13), 1274126177);
+    return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+  };
+  // Periodic running-bond brick with speckled faces (the "pontinhos") and a recessed mortar web.
+  const n = 256, scan = makeScan(n), courses = 8, ch = n / courses, cw = n / 4;
+  const cellOf = (x, y) => {
+    const row = Math.floor(y / ch), bx = (x + (row & 1) * cw * 0.5) % n;
+    const ly = y % ch, lx = bx % cw;
+    const mortar = ly < 3 || lx < 3;
+    const inner = ly >= 6 && ly < ch - 3 && lx >= 6 && lx < cw - 3;
+    return { row, col: Math.floor(bx / cw), mortar, inner };
+  };
+  const brickColor = (x, y) => {
+    const { row, col, mortar } = cellOf(x, y);
+    const speck = (hash(x * 2, y * 2) - 0.5) * 46, wave = 10 * Math.sin(x * Math.PI / 16) * Math.cos(y * Math.PI / 32);
+    if (mortar) return [64 + speck * 0.2, 58 + speck * 0.2, 54 + speck * 0.2, 255];
+    const tone = ((row * 7 + col * 13) % 5) / 4;
+    return [150 + tone * 40 + speck + wave, 96 + tone * 22 + speck * 0.6 + wave, 70 + tone * 14 + speck * 0.4, 255];
+  };
+  const brickHeight = (x, y) => cellOf(x, y).mortar ? 30 : 170 + 40 * ((cellOf(x, y).row * 3 + cellOf(x, y).col) % 3) / 2;
+  const rgb = scan(brickColor), height = scan(brickHeight);
+  const faceInner = new Uint8Array(n * n), mortarCore = new Uint8Array(n * n);
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    const c = cellOf(x, y), ly = y % ch, bx = (x + (c.row & 1) * cw * 0.5) % n, lx = bx % cw;
+    faceInner[y * n + x] = c.inner ? 1 : 0;
+    mortarCore[y * n + x] = (ly === 1 || lx === 1) ? 1 : 0;
+  }
+  const base = { ...brickPreset, size: n, heightPolarity: 'normal', seamlessMode: 'periodic' };
+  const run = (opts, color = rgb, h = height) => stylize(color, h, { ...base, ...opts });
+  const at = (x, y) => ((y + n) % n) * n + ((x + n) % n);
+  // Pixels in 1-4 px same-index components (4-connected, wrapped) and index changes between face neighbors.
+  const islandShare = (idx, region) => {
+    const seen = new Uint8Array(n * n), queue = new Int32Array(n * n);
+    let small = 0, total = 0;
+    for (let start = 0; start < n * n; start++) {
+      if (seen[start]) continue;
+      let size = 1, inside = region[start];
+      seen[start] = 1; queue[0] = start;
+      for (let head = 0; head < size; head++) {
+        const i = queue[head], x = i % n, y = (i - x) / n;
+        for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
+          const q = at(x + dx, y + dy);
+          if (!seen[q] && idx[q] === idx[start]) { seen[q] = 1; queue[size++] = q; inside += region[q]; }
+        }
+      }
+      total += inside;
+      if (size <= 4) small += inside;
+    }
+    return 100 * small / Math.max(1, total);
+  };
+  const faceNoise = idx => {
+    let changes = 0;
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+      const i = y * n + x;
+      if (!faceInner[i]) continue;
+      if (faceInner[at(x + 1, y)] && idx[at(x + 1, y)] !== idx[i]) changes++;
+      if (faceInner[at(x, y + 1)] && idx[at(x, y + 1)] !== idx[i]) changes++;
+    }
+    return changes;
+  };
+  // Wrap seam vs interior boundaries with the same brick geometry (every course and every brick):
+  // a periodic tile gives ~1, a seam in the 3x3 mosaic gives much more.
+  const seamRatio = pixels => {
+    const d = (i, j) => Math.abs(pixels[i * 4] - pixels[j * 4]) + Math.abs(pixels[i * 4 + 1] - pixels[j * 4 + 1]) + Math.abs(pixels[i * 4 + 2] - pixels[j * 4 + 2]);
+    let seam = 0, inner = 0, rows = 0;
+    for (let k = 0; k < n; k++) seam += d((n - 1) * n + k, k) + d(k * n + n - 1, k * n);
+    for (let b = ch; b < n; b += ch, rows++) for (let k = 0; k < n; k++) inner += d((b - 1) * n + k, b * n + k);
+    let cols = 0, innerCols = 0;
+    for (let b = cw; b < n; b += cw, cols++) for (let k = 0; k < n; k++) innerCols += d(k * n + b - 1, k * n + b);
+    return seam / Math.max(1, inner / rows + innerCols / cols);
+  };
+
+  // 1. brushMode "residual".
+  const legacy = run({});
+  assert.deepEqual(run({ brushMode: 'legacy' }), legacy, 'Explicit legacy brush mode changed the output');
+  const t0 = performance.now();
+  const residual = run({ brushMode: 'residual' });
+  const residualMs = performance.now() - t0;
+  assert.deepEqual(run({ brushMode: 'residual' }), residual, 'Residual brush is not deterministic');
+  assert.notDeepEqual(residual.indices, legacy.indices, 'Residual brush had no effect');
+  assert(residual.indices.every(v => v >= 0 && v < base.palette.length), 'Residual brush escaped [0, top]');
+  assert.deepEqual(run({ brushMode: 'residual', strokes: 0 }), run({ strokes: 0 }), 'Residual mode acted without strokes');
+  assert.deepEqual(run({ brushMode: 'residual', paintingMode: 'off' }), run({ paintingMode: 'off' }), 'Residual mode acted with painting off');
+  const legacySeam = seamRatio(legacy.pixels), residualSeam = seamRatio(residual.pixels);
+  assert(residualSeam < 1.5 && residualSeam <= legacySeam * 1.25 + 0.1, `Residual brush opened a 3x3 seam (${residualSeam.toFixed(2)} vs ${legacySeam.toFixed(2)})`);
+  const islands = { legacy: islandShare(legacy.indices, faceInner), residual: islandShare(residual.indices, faceInner) };
+  const noise = { legacy: faceNoise(legacy.indices), residual: faceNoise(residual.indices) };
+  assert(islands.residual < islands.legacy, `Residual brush did not reduce face islands (${islands.residual.toFixed(2)}% vs ${islands.legacy.toFixed(2)}%)`);
+  assert(noise.residual < noise.legacy, `Residual brush did not reduce internal face noise (${noise.residual} vs ${noise.legacy})`);
+  // Same picture without dithering: the wash itself must leave cleaner planes.
+  const dry = { dither: 0 };
+  const dryLegacy = run(dry).indices, dryResidual = run({ ...dry, brushMode: 'residual' }).indices;
+  assert(faceNoise(dryResidual) < faceNoise(dryLegacy), 'Residual wash did not clean the undithered faces');
+
+  // Periodicity: a wrapped input gives the wrapped output of the same marks on all four tile edges.
+  const shift = fn => scan((x, y) => fn((x + n / 2) % n, (y + n / 2) % n));
+  const half = run({ brushMode: 'residual', seamless: false }, shift(brickColor), shift(brickHeight));
+  assert(seamRatio(half.pixels) < 1.5, 'Residual brush is not periodic across the tile boundary');
+
+  // Sub-ramps and solid joints (128 px fixtures shared with checkEffects()).
+  const m = 128, scan128 = makeScan(m);
+  const gray = Array.from({ length: 16 }, (_, i) => '#' + i.toString(16).repeat(6));
+  const plain = (color, h, opts) => stylize(color, h, { size: m, profile: 'plaster', palette: gray, relief: 0, simplify: 0, dither: 0, ...opts }).indices;
+  const joint = scan128(x => x < 25 ? 25 : x >= 64 && x < 65 ? 100 : 220), jointH = scan128(x => x > 60 && x < 68 ? 55 : 255);
+  const paintAll = { grout: 100, ao: 100, brush: 100, dither: 100, strokes: 100, ink: 100, volume: 100 };
+  const jLegacy = plain(joint, jointH, paintAll), jResidual = plain(joint, jointH, { ...paintAll, brushMode: 'residual' });
+  for (let x = 64; x < jResidual.length; x += m) {
+    assert(jResidual[x] === 0 && jResidual[x - 1] > 0 && jResidual[x + 1] > 0, 'Residual brush broke the 1px grout');
+    assert.equal(jResidual[x], jLegacy[x], 'Residual brush changed a joints === 2 pixel');
+  }
+  const metal = presets.find(r => r.id === 'metal');
+  const rust = scan128(x => x < m / 2 ? 50 : [230, 80, 10, 255]);
+  for (const count of [12, 13]) {
+    const { palette: colors, splitAt: mid } = resizePalette(metal, count);
+    const painted = plain(rust, null, { profile: 'metal', palette: colors, splitAt: mid, strokes: 100, ink: 100, volume: 100, brushMode: 'residual' });
+    assert(painted.every((v, i) => v < count && (v < mid) === (i % m < m / 2)), 'Residual paint escaped its sub-ramp');
+  }
+  const woodPlanks = plain(scan128(() => 0), null, { profile: 'wood', grain: 85, grainAxis: 'y', strokes: 85, ink: 55, brushMode: 'residual' });
+  let along = 0, across = 0;
+  for (let y = 8; y < 56; y++) for (let x = 0; x < m - 1; x++) {
+    if (woodPlanks[y * m + x] !== woodPlanks[(y + 1) * m + x]) along++;
+    if (woodPlanks[y * m + x] !== woodPlanks[y * m + x + 1]) across++;
+  }
+  assert(along <= 0.65 * across || along + across === 0, 'Residual wood strokes lost the fiber direction');
+  pass(`brushMode residual: deterministic, periodic (seam ${residualSeam.toFixed(2)}x vs ${legacySeam.toFixed(2)}x), clamped, joints === 2 intact; face islands ${islands.residual.toFixed(2)}% vs ${islands.legacy.toFixed(2)}%, face noise ${noise.residual} vs ${noise.legacy}; ${residualMs.toFixed(1)} ms at ${n}px`);
+
+  // 2. valueGrouping.
+  const top = base.palette.length - 1;
+  const stats = idx => {
+    const counts = new Array(top + 1).fill(0);
+    let faces = 0, extreme = 0, mortarDark = 0, mortarTotal = 0;
+    for (let i = 0; i < n * n; i++) {
+      if (mortarCore[i]) { mortarTotal++; if (idx[i] <= 1) mortarDark++; }
+      if (!faceInner[i]) continue;
+      faces++; counts[idx[i]]++;
+      if (idx[i] === 0 || idx[i] === top) extreme++;
+    }
+    const dominant = counts.slice(1, top).sort((a, b) => b - a).slice(0, 3).reduce((a, b) => a + b, 0);
+    return { extreme: 100 * extreme / faces, dominant: 100 * dominant / faces, mortar: 100 * mortarDark / mortarTotal };
+  };
+  for (const brushMode of ['legacy', 'residual']) {
+    const plainRun = run({ brushMode });
+    assert.deepEqual(run({ brushMode, valueGrouping: 0 }), plainRun, 'valueGrouping 0 is not inert');
+    const grouped = run({ brushMode, valueGrouping: 70 });
+    assert.deepEqual(run({ brushMode, valueGrouping: 70 }), grouped, 'valueGrouping is not deterministic');
+    assert(grouped.indices.every(v => v >= 0 && v <= top));
+    const before = stats(plainRun.indices), after = stats(grouped.indices);
+    assert(after.extreme < before.extreme * 0.8, `${brushMode}: grouping kept the extremes (${after.extreme.toFixed(2)}% vs ${before.extreme.toFixed(2)}%)`);
+    assert(after.dominant > before.dominant, `${brushMode}: grouping did not raise the 2-3 middle tones (${after.dominant.toFixed(1)}% vs ${before.dominant.toFixed(1)}%)`);
+    assert(after.mortar >= before.mortar - 2, `${brushMode}: grouping erased the mortar (${after.mortar.toFixed(1)}% vs ${before.mortar.toFixed(1)}%)`);
+    pass(`valueGrouping 70 (${brushMode}): face extremes ${before.extreme.toFixed(2)}% -> ${after.extreme.toFixed(2)}%, 3 middle tones ${before.dominant.toFixed(1)}% -> ${after.dominant.toFixed(1)}%, dark mortar ${before.mortar.toFixed(1)}% -> ${after.mortar.toFixed(1)}%`);
+  }
+  // Accents: 1px grout, cast shadows and lit edge wear keep their extremes.
+  const jGrouped = plain(joint, jointH, { ...paintAll, valueGrouping: 100 });
+  for (let x = 64; x < jGrouped.length; x += m) assert(jGrouped[x] === 0 && jGrouped[x - 1] > 0 && jGrouped[x + 1] > 0, 'Value grouping broke the 1px grout');
+  const midGrey = scan128((x, y) => ((x + y) & 1) ? 140 : 142);
+  const pitStep = scan128((x, y) => x >= 32 && x < 96 && y >= 32 && y < 96 ? 40 : 220);
+  const cast = plain(midGrey, pitStep, { volume: 100, valueGrouping: 100 });
+  assert(cast[33 * m + 33] < cast[94 * m + 94], 'Value grouping removed the cast shadow');
+  const ridge = t => t >= 12 && t < 40 ? 205 : 55, ridgeX = scan128(x => ridge(x)), flat = scan128(() => 128);
+  const wear = { edgeWear: 100, heightPolarity: 'normal', unifiedLight: true };
+  const worn = plain(flat, ridgeX, { ...wear, valueGrouping: 100 }), matte = plain(flat, ridgeX, { valueGrouping: 100 });
+  assert(worn[22 * m + 13] > matte[22 * m + 13], 'Value grouping removed the lit edge wear');
+  pass('valueGrouping keeps 1px grout, cast shadows and edge wear as accents');
+
+  // 3. Painted alternative palettes.
+  const expected = { brick: 12, stone: 16, wood: 12, tile: 8, metal: 12, plaster: 8 };
+  assert.deepEqual(Object.keys(PAINTED_PALETTES).sort(), Object.keys(expected).sort());
+  for (const [profile, length] of Object.entries(expected)) {
+    const colors = PAINTED_PALETTES[profile];
+    assert(isPalette([...colors]) && colors.length === length, `${profile}: invalid painted palette`);
+    const patch = paletteVariantPatch(profile, 'painted');
+    assert.deepEqual(patch.palette, [...colors]);
+    assert.equal(patch.paletteMode, 'profile');
+    assert.equal(patch.splitAt, { stone: 8, metal: 6 }[profile] ?? 0);
+    assert.equal(normalizeRecipe({ profile, ...patch }).splitAt, patch.splitAt, `${profile}: splitAt not kept`);
+    assert.equal(paletteVariantPatch(profile, 'default'), null);
+    const preset = presets.find(p => p.id === profile);
+    assert.notDeepEqual(preset.palette, patch.palette, `${profile}: preset must keep its own ramp`);
+  }
+  assert.deepEqual([PAINTED_PALETTES.brick[0], PAINTED_PALETTES.stone[8], PAINTED_PALETTES.metal[6], PAINTED_PALETTES.plaster.at(-1)],
+    ['#241e32', '#122526', '#40222f', '#fff1ce']);
+  assert.throws(() => paletteVariantPatch('brick', 'bad'), /Invalid --palette-variant/);
+  const splitRust = scan128(x => x < m / 2 ? 50 : [230, 80, 10, 255]);
+  for (const profile of ['stone', 'metal']) {
+    const patch = paletteVariantPatch(profile, 'painted');
+    const out = stylize(splitRust, null, { size: m, profile, ...patch, relief: 0, simplify: 0, dither: 0, strokes: 60, volume: 40 });
+    assert(out.indices.every(v => v < patch.palette.length));
+    const used = new Set(out.indices.map(v => v < patch.splitAt ? 0 : 1));
+    if (profile === 'metal') assert.equal(used.size, 2, 'Painted metal lost a sub-ramp');
+  }
+
+  const dir = await fs.mkdtemp(path.join(tmpdir(), 'texellab-painted-'));
+  const exec = promisify(execFile), recipeFile = path.join(dir, 'recipe.json'), png = path.join(dir, 'illustrated.png');
+  const cli = (id, ...args) => exec(process.execPath, ['pipeline/cli.mjs', '--input', `public/materials/${id}/original.jpg`,
+    '--height', `public/materials/${id}/height.jpg`, '--preset', id, '--size', '128', '--out', dir, ...args]);
+  try {
+    for (const id of ['stone', 'brick']) {
+      await cli(id, '--palette-variant', 'painted', '--brush-mode', 'residual', '--value-grouping', '40');
+      const saved = JSON.parse(await fs.readFile(recipeFile, 'utf8'));
+      assert.deepEqual([saved.palette, saved.paletteMode, saved.splitAt, saved.brushMode, saved.valueGrouping],
+        [[...PAINTED_PALETTES[id]], 'profile', id === 'stone' ? 8 : 0, 'residual', 40]);
+      const [rgbIn, heightIn] = await Promise.all(['original.jpg', 'height.jpg'].map(file => decodeFile(`public/materials/${id}/${file}`, saved)));
+      const result = stylize(rgbIn, heightIn, saved);
+      const checked = await checkPng(png, { size: 128, palette: saved.palette });
+      assert.equal(checked.sha256Rgba, sha256(result.pixels), `${id}: CLI painted render differs from the engine`);
+      await cli(id, '--recipe', recipeFile);
+      assert.equal(sha256(await fs.readFile(png)), checked.sha256Png, `${id}: painted recipe.json did not replay the PNG`);
+    }
+    await cli('wood', '--palette-variant', 'default');
+    const kept = JSON.parse(await fs.readFile(recipeFile, 'utf8'));
+    assert.deepEqual(kept.palette, presets.find(p => p.id === 'wood').palette);
+    assert(!('brushMode' in kept) && !('valueGrouping' in kept), 'CLI wrote new fields without their flags');
+    await cli('metal', '--palette-variant', 'painted', '--colors', '14');
+    const resized = JSON.parse(await fs.readFile(recipeFile, 'utf8'));
+    assert.deepEqual([resized.palette.length, resized.splitAt, resized.palette[0], resized.palette[7]], [14, 7, PAINTED_PALETTES.metal[0], PAINTED_PALETTES.metal[6]]);
+    for (const flags of [['--palette-variant', 'bad'], ['--palette-variant'], ['--brush-mode', 'wet'], ['--brush-mode'],
+      ['--value-grouping', '101'], ['--value-grouping', '-1'], ['--value-grouping', '']])
+      await assert.rejects(cli('brick', ...flags), /Invalid/);
+    pass('Six painted palettes validate, keep splitAt 8/6, and --palette-variant/--brush-mode/--value-grouping render, validate and replay');
   } finally { await fs.rm(dir, { recursive: true, force: true }); }
 }
 
@@ -606,6 +843,7 @@ async function checkNewRecipeFeatures() {
 
   await checkArtDirection(scan, n);
   await checkCliStyles();
+  await checkPaintedUpgrades();
 
   // 5. Regression: 18/18 baselines (2.0, 2.1, 2.2) + 6/6 presets (2.6) bit-for-bit identical when new fields are absent.
   for (const version of ['2.0', '2.1', '2.2']) {
@@ -989,6 +1227,46 @@ try {
   assert.equal(await snapshot(), forced);
   await page.getByRole('button', { name: 'Restaurar parâmetros', exact: true }).click();
   pass('Opt-in JSON fields round-trip, periodic mosaics export, and the explicit paint switch retains amounts');
+
+  // Painted alternative palette, residual brush and value grouping from the UI, with a recipe.json round-trip.
+  const variantPicker = page.getByLabel('Variante da paleta');
+  assert.equal(await variantPicker.inputValue(), 'default');
+  await variantPicker.selectOption('painted');
+  await rendered();
+  assert.deepEqual(await readPalette(), [...PAINTED_PALETTES.brick]);
+  await page.getByLabel('Modo das pinceladas').selectOption('residual');
+  await slider('Agrupamento de valores').fill('45');
+  const paintedView = await snapshot();
+  await page.getByRole('button', { name: 'Exportar textura', exact: true }).click();
+  await page.getByRole('radio', { name: /Pacote completo/ }).check();
+  const paintedZip = unzipSync(await download('browser-painted', page.getByRole('button', { name: 'Baixar ZIP' }), '.zip'));
+  const paintedRecipe = JSON.parse(text(paintedZip['recipe.json']));
+  assert.deepEqual([paintedRecipe.palette, paintedRecipe.paletteMode, paintedRecipe.splitAt, paintedRecipe.brushMode, paintedRecipe.valueGrouping],
+    [[...PAINTED_PALETTES.brick], 'profile', 0, 'residual', 45]);
+  await checkPng(paintedZip['illustrated.png'], paintedRecipe);
+  await assertStudyRender({ ...paintedRecipe, id: 'brick' });
+  await importRecipe({ ...paintedRecipe, brushMode: 'wet' });
+  await page.getByRole('alert').filter({ hasText: 'brushMode' }).waitFor();
+  await importRecipe({ ...paintedRecipe, valueGrouping: 140 });
+  await page.getByRole('alert').filter({ hasText: 'valueGrouping' }).waitFor();
+  await variantPicker.selectOption('default');
+  await rendered();
+  assert.deepEqual(await readPalette(), materials[0].palette);
+  await importRecipe(paintedRecipe);
+  assert.equal(await snapshot(), paintedView, 'The painted recipe.json did not restore the pixels');
+  assert.equal(await variantPicker.inputValue(), 'painted');
+  assert.equal(await page.getByLabel('Modo das pinceladas').inputValue(), 'residual');
+  assert.equal(await slider('Agrupamento de valores').inputValue(), '45');
+  await page.getByRole('button', { name: 'Restaurar parâmetros', exact: true }).click();
+  await page.getByRole('button', { name: 'Abrir Pedra com musgo', exact: true }).click();
+  await variantPicker.selectOption('painted');
+  await rendered();
+  assert.deepEqual(await page.locator('.palette-row').evaluateAll(rows => rows.map(row => row.childElementCount)), [8, 8]);
+  const paintedStone = await page.evaluate(() => JSON.parse(localStorage.getItem('texellab.2.recipes')).stone);
+  assert.deepEqual([paintedStone.palette, paintedStone.splitAt, paintedStone.paletteMode], [[...PAINTED_PALETTES.stone], 8, 'profile']);
+  await page.getByRole('button', { name: 'Restaurar parâmetros', exact: true }).click();
+  await page.getByRole('button', { name: 'Abrir Tijolo aparente', exact: true }).click();
+  pass('UI painted palette (brick + stone splitAt 8), residual brush and value grouping match the CLI and round-trip through recipe.json');
 
   await slider('Traço vivo').fill('37');
   const beforeStyle = await snapshot();
