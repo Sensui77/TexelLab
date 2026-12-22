@@ -9,7 +9,7 @@ import sharp from 'sharp';
 import { unzipSync } from 'fflate';
 import { createServer, preview } from 'vite';
 import { decodeFile, encodeTile } from '../pipeline/cli.mjs';
-import { isPalette, normalizeRecipe, PAINTED_PALETTES, paletteVariantPatch, periodicNoise, resizePalette, stylize } from '../pipeline/engine.mjs';
+import { artStylePatch, isPalette, normalizeRecipe, PAINTED_PALETTES, paletteVariantPatch, periodicNoise, resizePalette, stylize } from '../pipeline/engine.mjs';
 import { checkGpl, checkMosaic, checkPng, sha256 } from './check-output.mjs';
 
 const localServer = { host: '127.0.0.1', port: 0, open: false };
@@ -134,6 +134,8 @@ async function checkCliStyles() {
     ['bof3', 'tile', 'profile', { ink: 32, dither: 0, kuwaharaMode: 'legacy', edgeWear: 0, pieceVariation: 0 }],
     ['warcraft3', 'wood', 'extract', { ...shared, ink: 42, dither: 8, edgeWear: 45, pieceVariation: 25, pieceVariationRamps: 4, hueShift: 65,
       flatBrickFallback: true, seamlessMode: 'periodic', brickToneMode: 'balanced', smoothNoise: true }],
+    ['guache', 'metal', 'profile', { ...shared, ink: 37, dither: 8, splitAt: 6 }],
+    ['guache', 'stone', 'extract', { ...shared, ink: 46, dither: 12, splitAt: 8 }],
   ];
   try {
     for (const [style, id, paletteMode, expected] of cases) {
@@ -166,6 +168,62 @@ async function checkCliStyles() {
       ['--piece-variation', '-1'], ['--piece-variation'], ['--piece-variation-ramps', '3'], ['--kuwahara-mode', 'soft']])
       await assert.rejects(run('brick', ...flags), /Invalid/);
     pass('Art-direction CLI flags validate and override the shortcut without changing the base ramp');
+  } finally { await fs.rm(dir, { recursive: true, force: true }); }
+}
+
+// Guache is the only shortcut that replaces the ramp, and never over an extracted one.
+async function checkGuacheStyle() {
+  const presets = JSON.parse(await fs.readFile('pipeline/presets.json', 'utf8'));
+  const shared = { kuwaharaMode: 'soft4', brushMode: 'residual', valueGrouping: 50, heightPolarity: 'auto', unifiedLight: true,
+    flatBrickFallback: true, seamlessMode: 'periodic', smoothNoise: true, edgeWear: 20, pieceVariation: 0 };
+  const inkDither = { brick: [48, 9], stone: [46, 12], wood: [42, 8], metal: [37, 8], tile: [32, 0], plaster: [36, 4], generic: [44, 8] };
+  for (const [profile, [ink, dither]] of Object.entries(inkDither)) {
+    // Exact keys: brickToneMode, for one, must stay out of the patch.
+    assert.deepEqual(artStylePatch({ profile, paletteMode: 'extract' }, 'guache'), { ink, dither, ...shared }, `${profile}: wrong extract patch`);
+    const ramp = PAINTED_PALETTES[profile] ? paletteVariantPatch(profile, 'painted') : {};
+    for (const paletteMode of ['profile', undefined])
+      assert.deepEqual(artStylePatch({ profile, paletteMode }, 'guache'), { ink, dither, ...shared, ...ramp }, `${profile}: wrong profile patch`);
+  }
+
+  const dir = await fs.mkdtemp(path.join(tmpdir(), 'texellab-guache-'));
+  const exec = promisify(execFile), input = path.join(dir, 'input.json');
+  const run = async (id, ...args) => {
+    await exec(process.execPath, ['pipeline/cli.mjs', '--input', `public/materials/${id}/original.jpg`,
+      '--height', `public/materials/${id}/height.jpg`, '--preset', id, '--size', '64', '--out', dir, ...args]);
+    return JSON.parse(await fs.readFile(path.join(dir, 'recipe.json'), 'utf8'));
+  };
+  const ramp = ({ palette, splitAt = 0, paletteMode = 'profile' }) => ({ palette, splitAt, paletteMode });
+  try {
+    for (const id of ['stone', 'brick']) {
+      const preset = presets.find(p => p.id === id), extract = { ...ramp(preset), paletteMode: 'extract' };
+      assert.deepEqual(ramp(await run(id, '--style', 'guache')), paletteVariantPatch(id, 'painted'));
+      const flagged = await run(id, '--style', 'guache', '--palette-mode', 'extract');
+      assert.deepEqual([ramp(flagged), flagged.brushMode], [extract, 'residual'], `${id}: --palette-mode extract stored the painted ramp`);
+      const edited = { ...preset, ...resizePalette(preset, 10), paletteMode: 'extract', hueShift: 35, brickToneMode: 'balanced' };
+      await fs.writeFile(input, JSON.stringify(edited));
+      const replayed = await run(id, '--recipe', input, '--style', 'guache');
+      assert.deepEqual([ramp(replayed), replayed.brushMode, replayed.hueShift, replayed.brickToneMode], [ramp(edited), 'residual', 35, 'balanced'],
+        `${id}: --recipe in extract mode lost its ramp`);
+      const kept = await run(id, '--style', 'guache', '--palette-variant', 'default');
+      assert.deepEqual([ramp(kept), kept.brushMode], [ramp(preset), 'residual'], `${id}: --palette-variant default did not override the shortcut`);
+    }
+    await fs.writeFile(input, JSON.stringify({ ...presets[0], id: 'generic', profile: 'generic' }));
+    const generic = await run('brick', '--recipe', input, '--style', 'guache');
+    assert.deepEqual([generic.ink, generic.dither, generic.palette], [44, 8, presets[0].palette], 'Unknown profile did not use the generic guache');
+    await assert.rejects(run('brick', '--style', 'bad'), /Invalid --style: expected quake, bof3, warcraft3 or guache/);
+
+    // No preset is seamless, so the periodic mode only shows with the seam on.
+    const sewn = await run('brick', '--style', 'guache', '--seamless');
+    assert.deepEqual([sewn.seamless, sewn.seamlessMode], [true, 'periodic']);
+    const { pixels } = await checkPng(path.join(dir, 'illustrated.png'), sewn);
+    const [rgb, height] = await studyInputs(sewn), n = sewn.size;
+    const legacy = stylize(rgb, height, { ...sewn, seamlessMode: 'legacy' }).pixels;
+    const open = stylize(rgb, height, { ...sewn, seamless: false }).pixels;
+    const same = (a, b) => Buffer.from(a.buffer, a.byteOffset, a.length).equals(Buffer.from(b.buffer, b.byteOffset, b.length));
+    const firstRowCopied = p => same(p.subarray(0, n * 4), p.subarray((n - 1) * n * 4));
+    assert(!same(pixels, open), '--seamless had no effect with guache');
+    assert(firstRowCopied(legacy) && !firstRowCopied(pixels), 'Guache duplicated the border with --seamless');
+    pass('Guache patch per profile, painted ramp with its splitAt, untouched extract ramp via --palette-mode and --recipe, generic fallback, --palette-variant default and --seamless');
   } finally { await fs.rm(dir, { recursive: true, force: true }); }
 }
 
@@ -843,6 +901,7 @@ async function checkNewRecipeFeatures() {
 
   await checkArtDirection(scan, n);
   await checkCliStyles();
+  await checkGuacheStyle();
   await checkPaintedUpgrades();
 
   // 5. Regression: 18/18 baselines (2.0, 2.1, 2.2) + 6/6 presets (2.6) bit-for-bit identical when new fields are absent.
@@ -935,6 +994,119 @@ async function assertStudyRender(recipe) {
   const { sha256Rgba } = await checkPng(png, recipe);
   const [rgb, height] = await studyInputs(recipe);
   assert.equal(sha256Rgba, sha256(stylize(rgb, height, recipe).pixels), `${recipe.id}: browser edit differs from CLI RGBA`);
+}
+const storedRecipe = id => page.evaluate(key => JSON.parse(localStorage.getItem('texellab.2.recipes'))[key], id);
+const verifiedPng = () => page.waitForFunction(() => document.querySelector('.stage-image.pixelated').src.startsWith('data:image/png;base64,'));
+const exportZip = async name => {
+  await page.getByRole('button', { name: 'Exportar textura', exact: true }).click();
+  await page.getByRole('radio', { name: /Pacote completo/ }).check();
+  return unzipSync(await download(name, page.getByRole('button', { name: 'Baixar ZIP' }), '.zip'));
+};
+
+const linearByte = Float64Array.from({ length: 256 }, (_, i) => i <= 10 ? i / 255 / 12.92 : ((i / 255 + 0.055) / 1.055) ** 2.4);
+const lightness = rgba => Float64Array.from({ length: rgba.length / 4 }, (_, i) => {
+  const [r, g, b] = [0, 1, 2].map(c => linearByte[rgba[i * 4 + c]]);
+  return 0.2104542553 * Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b) +
+    0.793617785 * Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b) -
+    0.0040720468 * Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+});
+// Pixels on the 10% steepest lightness edges of the 2x source, so every render is measured at the same places.
+function sourceEdges(rgba, n) {
+  const source = lightness(rgba), w = n * 2, mask = w - 1;
+  // Mean of a 4x4 block centered on the output pixel.
+  const mean = (x, y) => {
+    let sum = 0;
+    for (let j = -1; j <= 2; j++) for (let i = -1; i <= 2; i++) sum += source[((2 * y + j) & mask) * w + ((2 * x + i) & mask)];
+    return sum / 16;
+  };
+  const slope = Float64Array.from({ length: n * n }, (_, i) => {
+    const x = i % n, y = (i - x) / n;
+    return Math.hypot(mean(x + 1, y) - mean(x - 1, y), mean(x, y + 1) - mean(x, y - 1));
+  });
+  const limit = slope.slice().sort()[Math.floor(slope.length * 0.9)];
+  return [...slope.keys()].filter(i => slope[i] >= limit);
+}
+// Reported, never asserted. loose: 4-connected, wrapped components of up to 3 px per 10,000 px. edge: mean OKLab
+// lightness range (0-100) in the 3x3 window of each source edge. green: share of pixels with G 10% above R and B.
+function renderStats(rgba, n, edges) {
+  const total = n * n, at = (x, y) => ((y + n) % n) * n + (x + n) % n;
+  const color = i => rgba[i * 4] << 16 | rgba[i * 4 + 1] << 8 | rgba[i * 4 + 2];
+  const seen = new Uint8Array(total), queue = new Int32Array(total);
+  let loose = 0, edge = 0, green = 0;
+  for (let start = 0; start < total; start++) {
+    if (rgba[start * 4 + 1] > 1.1 * Math.max(rgba[start * 4], rgba[start * 4 + 2])) green++;
+    if (seen[start]) continue;
+    let size = 1;
+    seen[start] = 1; queue[0] = start;
+    for (let head = 0; head < size; head++) {
+      const x = queue[head] % n, y = (queue[head] - x) / n;
+      for (const q of [at(x - 1, y), at(x + 1, y), at(x, y - 1), at(x, y + 1)])
+        if (!seen[q] && color(q) === color(start)) { seen[q] = 1; queue[size++] = q; }
+    }
+    if (size <= 3) loose++;
+  }
+  const light = lightness(rgba);
+  for (const i of edges) {
+    const x = i % n, y = (i - x) / n;
+    let lo = Infinity, hi = -Infinity;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const v = light[at(x + dx, y + dy)];
+      lo = Math.min(lo, v); hi = Math.max(hi, v);
+    }
+    edge += hi - lo;
+  }
+  return { loose: 1e4 * loose / total, edge: 100 * edge / edges.length, green: 100 * green / total };
+}
+
+// Applies guache from the interface and from the command line to each study, with and without the seam,
+// replays the exported recipe.json, and reports how the picture changed from the published one.
+async function checkGuacheStudies(stylePicker) {
+  const dir = await fs.mkdtemp(path.join(tmpdir(), 'texellab-guache-ui-'));
+  const cli = async (id, ...args) => {
+    await promisify(execFile)(process.execPath, ['pipeline/cli.mjs', '--input', `public/materials/${id}/original.jpg`,
+      '--height', `public/materials/${id}/height.jpg`, '--preset', id, '--style', 'guache', '--out', dir, ...args]);
+    const recipe = JSON.parse(await fs.readFile(path.join(dir, 'recipe.json'), 'utf8'));
+    return { recipe, ...await checkPng(path.join(dir, 'illustrated.png'), recipe) };
+  };
+  const reset = () => page.getByRole('button', { name: 'Restaurar parâmetros', exact: true }).click();
+  try {
+    for (const m of materials) {
+      await page.getByRole('button', { name: 'Abrir ' + m.name, exact: true }).click();
+      await stylePicker.selectOption('guache');
+      await rendered();
+      const zip = await exportZip('browser-guache'), recipe = JSON.parse(text(zip['recipe.json']));
+      const styled = await checkPng(Buffer.from(zip['illustrated.png']), recipe), command = await cli(m.id);
+      for (const [key, value] of Object.entries(artStylePatch(m, 'guache'))) {
+        assert.deepEqual(recipe[key], value, `${m.id}: interface dropped ${key}`);
+        assert.deepEqual(command.recipe[key], value, `${m.id}: CLI dropped ${key}`);
+      }
+      assert.deepEqual(recipe.palette, [...PAINTED_PALETTES[m.id]]);
+      assert.equal(styled.sha256Rgba, command.sha256Rgba, `${m.id}: interface and CLI guache differ`);
+
+      await reset(); await verifiedPng();
+      await importRecipe(recipe); await rendered();
+      const again = await exportZip('browser-guache');
+      assert.deepEqual(again['illustrated.png'], zip['illustrated.png'], `${m.id}: recipe.json did not reproduce the guache PNG`);
+      assert.deepEqual(JSON.parse(text(again['recipe.json'])), recipe);
+
+      if (m.id === 'brick' || m.id === 'stone') {
+        await page.getByLabel('Costurar bordas').check();
+        assert.equal(await page.getByLabel('Modo da costura').inputValue(), 'periodic');
+        const sewn = await cli(m.id, '--seamless');
+        assert.notEqual(sewn.sha256Rgba, styled.sha256Rgba, `${m.id}: the seam changed nothing`);
+        assert.equal(sha256((await checkPng(Buffer.from((await snapshot()).split(',')[1], 'base64'), recipe)).pixels), sewn.sha256Rgba,
+          `${m.id}: interface and CLI guache differ with the seam on`);
+      }
+      await reset(); await verifiedPng();
+
+      const edges = sourceEdges((await studyInputs(m))[0], m.size);
+      const base = renderStats((await checkPng(`public/materials/${m.id}/illustrated.png`, m)).pixels, m.size, edges);
+      const wash = renderStats(styled.pixels, m.size, edges);
+      const change = (key, digits) => `${base[key].toFixed(digits)} -> ${wash[key].toFixed(digits)}`;
+      pass(`Guache ${m.id}: interface = CLI = recipe.json replay; loose components (1-3 px) per 10k px ${change('loose', 0)}, ` +
+        `edge contrast ${change('edge', 1)}${m.id === 'stone' ? `, green pixels (%) ${change('green', 1)}` : ''}`);
+    }
+  } finally { await fs.rm(dir, { recursive: true, force: true }); }
 }
 
 async function checkCliInputs() {
@@ -1253,6 +1425,8 @@ try {
   await rendered();
   assert.deepEqual(await readPalette(), materials[0].palette);
   await importRecipe(paintedRecipe);
+  // The file is read asynchronously and the previous blob is still on screen.
+  await page.waitForFunction(() => document.querySelector('.palette-variant select').value === 'painted');
   assert.equal(await snapshot(), paintedView, 'The painted recipe.json did not restore the pixels');
   assert.equal(await variantPicker.inputValue(), 'painted');
   assert.equal(await page.getByLabel('Modo das pinceladas').inputValue(), 'residual');
@@ -1302,6 +1476,80 @@ try {
   assert.equal(replay.sha256Rgba, stylePng.sha256Rgba, 'Browser style JSON replay changed pixels');
   await page.getByRole('button', { name: 'Restaurar parâmetros', exact: true }).click();
   pass('Browser art shortcut, individual controls, full GPL/small JSON, replay and undo on a study');
+
+  assert.equal(await stylePicker.locator('option[value=guache]').textContent(), 'Guache limpo (Proposta)');
+  for (const target of [stylePicker, stylePicker.locator('option[value=guache]')])
+    assert.match(await target.getAttribute('title'), /TROCA a paleta/, 'Nothing warns that guache replaces the palette');
+  await checkGuacheStudies(stylePicker);
+
+  // Undo gives back the whole recipe: an edited odd ramp, its splitAt and every value that guache overwrites.
+  const polarity = page.getByLabel('Polaridade da altura');
+  const undoStyle = page.getByRole('button', { name: 'Desfazer estilo', exact: true });
+  await page.getByRole('button', { name: 'Abrir Pedra com musgo', exact: true }).click();
+  await countPicker.selectOption('15');
+  await page.getByLabel('Cor 15 da paleta', { exact: true }).fill('#b5ce86');
+  await slider('Traço vivo').fill('37');
+  await slider('Variação por peça').fill('22');
+  await polarity.selectOption('normal');
+  const beforeGuache = await snapshot(), editedStone = await storedRecipe('stone');
+  assert.deepEqual([editedStone.palette.length, editedStone.splitAt, editedStone.heightPolarity, editedStone.ink, editedStone.pieceVariation], [15, 7, 'normal', 37, 22]);
+  await stylePicker.selectOption('guache');
+  await rendered();
+  const guachedStone = await storedRecipe('stone');
+  assert.deepEqual(guachedStone, { ...editedStone, ...artStylePatch(editedStone, 'guache') }, 'Guache changed a field outside its patch');
+  assert.deepEqual([guachedStone.palette, guachedStone.splitAt], [[...PAINTED_PALETTES.stone], 8]);
+  await undoStyle.click();
+  assert.equal(await snapshot(), beforeGuache, 'Undo did not restore the pixels');
+  assert.deepEqual(await storedRecipe('stone'), editedStone, 'Undo did not restore the whole recipe');
+  assert.equal(await undoStyle.count(), 0);
+  await page.getByRole('button', { name: 'Restaurar parâmetros', exact: true }).click();
+  // Same over an extracted ramp, which guache must not replace.
+  await page.getByRole('button', { name: 'Abrir Tijolo aparente', exact: true }).click();
+  await page.getByLabel('Modo de paleta').selectOption('extract');
+  await page.getByLabel('Modo de tom do tijolo').selectOption('balanced');
+  await rendered();
+  const extractedBrick = await storedRecipe('brick');
+  await stylePicker.selectOption('guache');
+  await rendered();
+  const extractedGuache = await storedRecipe('brick');
+  assert.deepEqual([extractedGuache.palette, extractedGuache.splitAt, extractedGuache.paletteMode, extractedGuache.brickToneMode, extractedGuache.brushMode],
+    [brickPreset.palette, 0, 'extract', 'balanced', 'residual']);
+  await undoStyle.click();
+  assert.deepEqual(await storedRecipe('brick'), extractedBrick, 'Undo did not restore the extracted recipe');
+  await page.getByRole('button', { name: 'Restaurar parâmetros', exact: true }).click();
+  pass('Guache undo restores the whole recipe (deep equal), with an odd edited ramp and its splitAt; extract keeps its ramp; tooltips announce the palette swap');
+
+  // Height polarity, seam mode and linear downsampling have their own controls.
+  const stonePreset = materials.find(m => m.id === 'stone');
+  const sew = page.getByLabel('Costurar bordas'), seamMode = page.getByLabel('Modo da costura'), linearBox = page.getByLabel('Reduzir em luz linear');
+  await page.getByRole('button', { name: 'Abrir Pedra com musgo', exact: true }).click();
+  assert.deepEqual([await polarity.inputValue(), await linearBox.isChecked(), await seamMode.count()], ['', false, 0]);
+  for (const heightPolarity of ['auto', 'normal', 'inverted']) {
+    await polarity.selectOption(heightPolarity);
+    await assertStudyRender({ ...stonePreset, heightPolarity });
+    assert.equal((await storedRecipe('stone')).heightPolarity, heightPolarity);
+  }
+  await polarity.selectOption({ label: 'Legado (heurística por passe)' });
+  await verifiedPng();
+  assert(!('heightPolarity' in await storedRecipe('stone')), 'Legacy polarity must be a missing key');
+  await linearBox.check();
+  await assertStudyRender({ ...stonePreset, linearDownsample: true });
+  await linearBox.uncheck();
+  await verifiedPng();
+  await sew.check();
+  assert.equal(await seamMode.inputValue(), 'legacy');
+  await assertStudyRender({ ...stonePreset, seamless: true });
+  const legacySeam = await snapshot();
+  await seamMode.selectOption('periodic');
+  await assertStudyRender({ ...stonePreset, seamless: true, seamlessMode: 'periodic' });
+  assert.notEqual(await snapshot(), legacySeam, 'Seam mode had no effect with the seam on');
+  await sew.uncheck();
+  assert.equal(await seamMode.count(), 0, 'Seam mode is only meaningful with the seam on');
+  await assertStudyRender({ ...stonePreset, seamlessMode: 'periodic' });
+  const { sha256Rgba: unsewn } = await checkPng(Buffer.from((await snapshot()).split(',')[1], 'base64'), stonePreset);
+  assert.equal(unsewn, (await checkPng('public/materials/stone/illustrated.png', stonePreset)).sha256Rgba, 'Seam mode changed a preset without the seam');
+  await page.getByRole('button', { name: 'Restaurar parâmetros', exact: true }).click();
+  pass('Height polarity (legacy = missing key), linear downsampling and seam mode controls match the CLI and only appear when they apply');
 
   await page.getByRole('button', { name: 'Abrir Pedra com musgo', exact: true }).click();
   await countPicker.selectOption('15');
@@ -1408,14 +1656,24 @@ try {
   await advanced();
   for (const [name, key] of paints) assert.equal(await slider(name).inputValue(), String(materials.find(m => m.id === 'wood')[key]));
   assert.equal(await slider('Delight').inputValue(), '55'); assert.equal(await slider('Veios').inputValue(), '85');
-  assert(await page.getByLabel('Costurar bordas').isChecked());
-  await page.getByRole('button', { name: 'Exportar textura', exact: true }).click();
-  const uploaded = await download('uploaded-result', page.getByRole('button', { name: 'Baixar PNG' }), '.png');
-  const pixels = await sharp(uploaded).removeAlpha().raw().toBuffer();
-  for (let i = 0; i < 256; i++) for (let c = 0; c < 3; c++) {
-    assert.equal(pixels[(i * 256) * 3 + c], pixels[(i * 256 + 255) * 3 + c]);
-    assert.equal(pixels[i * 3 + c], pixels[(255 * 256 + i) * 3 + c]);
-  }
+  assert(await sew.isChecked());
+  assert.deepEqual([uploadedMeta.seamless, uploadedMeta.seamlessMode, await seamMode.inputValue()], [true, 'periodic', 'periodic']);
+  assert.equal(await polarity.count(), 0, 'Height polarity shown for a photo without a height map');
+  // New imports blend opposite edges without copying them; the legacy mode still matches both borders exactly.
+  const unmatchedBorder = async () => {
+    await page.getByRole('button', { name: 'Exportar textura', exact: true }).click();
+    const uploaded = await download('uploaded-result', page.getByRole('button', { name: 'Baixar PNG' }), '.png');
+    const pixels = await sharp(uploaded).removeAlpha().raw().toBuffer();
+    let count = 0;
+    for (let i = 0; i < 256; i++) for (let c = 0; c < 3; c++)
+      count += Number(pixels[(i * 256) * 3 + c] !== pixels[(i * 256 + 255) * 3 + c]) + Number(pixels[i * 3 + c] !== pixels[(255 * 256 + i) * 3 + c]);
+    return count;
+  };
+  assert(await unmatchedBorder() > 0, 'A new import duplicated its border');
+  await seamMode.selectOption('legacy');
+  await rendered();
+  assert.equal(await unmatchedBorder(), 0, 'The legacy seam did not match the borders');
+  await seamMode.selectOption('periodic');
   pass('Upload validation, extract-by-default import options, real photo processing, persistent material, and optional matched borders');
   await stylePicker.selectOption('quake');
   assert.equal(await page.getByLabel('Modo de paleta').inputValue(), 'extract');
@@ -1424,13 +1682,30 @@ try {
   await page.getByRole('button', { name: 'Desfazer estilo', exact: true }).click();
   assert.equal(await slider('Hue shift').inputValue(), '50');
   pass('Quake keeps the imported-photo palette mode and undo restores its hue shift');
+  const uploadedRecipe = await storedRecipe(uploadedMeta.id);
+  await stylePicker.selectOption('guache');
+  await rendered();
+  const uploadedGuache = await storedRecipe(uploadedMeta.id);
+  assert.deepEqual([uploadedGuache.paletteMode, uploadedGuache.palette, uploadedGuache.brushMode], ['extract', uploadedMeta.palette, 'residual']);
+  await undoStyle.click();
+  assert.deepEqual(await storedRecipe(uploadedMeta.id), uploadedRecipe, 'Undo did not restore the imported recipe');
+  await page.getByRole('button', { name: 'Importar textura', exact: true }).click();
+  await page.getByLabel('Arquivo da textura').setInputFiles('public/materials/plaster/original.jpg');
+  await page.getByLabel('Aproximar bordas para repetição').uncheck();
+  await page.getByRole('button', { name: 'Abrir no laboratório' }).click();
+  await page.waitForFunction(() => JSON.parse(localStorage.getItem('texellab.2.materials'))[1]?.result, undefined, { timeout: 20000 });
+  const unsewnMeta = await page.evaluate(() => JSON.parse(localStorage.getItem('texellab.2.materials'))[1]);
+  assert.deepEqual([unsewnMeta.seamless, unsewnMeta.seamlessMode, await seamMode.count()], [false, 'periodic', 0]);
+  await sew.check();
+  assert.equal(await seamMode.inputValue(), 'periodic');
+  pass('Guache keeps the extracted ramp of an imported photo, and imports start in the periodic seam mode even with the seam off');
 
   // A material saved by version 2.0 (boolean delight, no 2.1 fields) keeps its stored picture and neutral parameters.
   const legacyWood = JSON.parse(await fs.readFile('scripts/baseline-2.1.json', 'utf8')).recipes.find(m => m.id === 'wood');
   await page.evaluate(wood => {
     const [m] = JSON.parse(localStorage.getItem('texellab.2.materials'));
     for (const key of ['zoom', 'cropX', 'cropY', 'calm', 'grain', 'grainAxis', 'grout', 'brush', 'ao', 'strokes', 'ink', 'volume',
-      'paletteMode', 'hueShift', 'delightUniform', 'splitMode', 'minSpan', 'extractedPalette']) delete m[key];
+      'paletteMode', 'hueShift', 'delightUniform', 'splitMode', 'minSpan', 'seamlessMode', 'extractedPalette']) delete m[key];
     localStorage.setItem('texellab.2.materials', JSON.stringify([{ ...m, id: 'local-legacy', name: 'Legado 2.0', delight: true, seamless: false }]));
     localStorage.setItem('texellab.2.recipes', JSON.stringify({ wood, plaster: { profile: 'plaster', size: 256, simplify: 70, relief: 27, dither: 12, palette: ['#484238', '#645647', '#817357', '#9e906a', '#b4a781', '#c7bf99', '#dad0af', '#e9e0c6'], seamless: false, delight: false } }));
   }, legacyWood);

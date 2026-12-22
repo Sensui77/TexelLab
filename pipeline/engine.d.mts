@@ -6,7 +6,7 @@ export type PaletteMode = 'profile' | 'extract'
 export type SplitMode = 'legacy' | 'single' | 'kmeans2'
 export type BrickToneMode = 'legacy' | 'balanced'
 export type KuwaharaMode = 'legacy' | 'soft4'
-export type ArtStyle = 'quake' | 'bof3' | 'warcraft3'
+export type ArtStyle = 'quake' | 'bof3' | 'warcraft3' | 'guache'
 export type BrushMode = 'legacy' | 'residual'
 export type PaletteVariant = 'default' | 'painted'
 
@@ -76,7 +76,8 @@ export function normalizeRecipe<T extends object>(recipe: T): Omit<T, keyof Norm
 export function supportsPieceVariation(profile: string): boolean
 export function artStylePatch(recipe: Pick<EngineRecipe, 'profile' | 'paletteMode'>, style: ArtStyle): Partial<Pick<EngineRecipe,
   'ink' | 'dither' | 'kuwaharaMode' | 'heightPolarity' | 'unifiedLight' | 'flatBrickFallback' | 'seamlessMode' |
-  'brickToneMode' | 'smoothNoise' | 'edgeWear' | 'pieceVariation' | 'pieceVariationRamps' | 'hueShift'>>
+  'brickToneMode' | 'smoothNoise' | 'edgeWear' | 'pieceVariation' | 'pieceVariationRamps' | 'hueShift' |
+  'brushMode' | 'valueGrouping' | 'palette' | 'splitAt' | 'paletteMode'>>
 export const PAINTED_PALETTES: Readonly<Record<'brick' | 'stone' | 'wood' | 'tile' | 'metal' | 'plaster', readonly string[]>>
 export const PAINTED_SPLIT_AT: Readonly<{ stone: 8; metal: 6 }>
 export function paletteVariantPatch(profile: string, variant: PaletteVariant): { palette: string[]; splitAt: number; paletteMode: 'profile' } | null

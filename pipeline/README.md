@@ -61,17 +61,18 @@ Para reproduzir uma receita, use `--recipe` e os arquivos de origem corresponden
 
 ### Atalhos de estilo
 
-`--style quake|bof3|warcraft3` aplica somente os ajustes abaixo, sobre o preset ou `--recipe`. Flags individuais substituem os valores do atalho. O `paletteMode` atual permanece intacto, e o JSON exportado guarda os ajustes finais sem depender de `--style` para reprodução.
+`--style quake|bof3|warcraft3|guache` aplica somente os ajustes abaixo, sobre o preset ou `--recipe`. Flags individuais substituem os valores do atalho. Só `guache` troca a paleta; os outros três mantêm o `paletteMode` atual intacto. O JSON exportado guarda os ajustes finais sem depender de `--style` para reprodução.
 
 | Estilo | Ajustes |
 | --- | --- |
 | `quake` | `ink: 48`, `dither: 14`, Kuwahara `soft4`, polaridade `auto`, luz unificada, `edgeWear: 15`, `pieceVariation: 0`. Em `extract`, `hueShift: 25`. |
 | `bof3` | `ink: 32`, `dither: 0`, Kuwahara `legacy`, `edgeWear: 0`, `pieceVariation: 0`. Ideal para traços finos e azulejos de 128 px. |
 | `warcraft3` | `ink: 42`, `dither: 8`, Kuwahara `soft4`, polaridade `auto`, luz unificada, `flatBrickFallback`, costura em modo `periodic`, tom de tijolo `balanced` e `smoothNoise`. `edgeWear: 45`, `pieceVariation: 40` (25 em madeira), 4 rampas irmãs e `hueShift: 65` em `extract`. Não liga a costura se `seamless` estiver desligado. |
+| `guache` | `ink`/`dither` por perfil: brick 48/9, stone 46/12, wood 42/8, metal 37/8, tile 32/0, plaster 36/4 e 44/8 nos demais. Kuwahara `soft4`, `brushMode: "residual"`, `valueGrouping: 50`, polaridade `auto`, luz unificada, `flatBrickFallback`, costura em modo `periodic`, `smoothNoise`, `edgeWear: 20` e `pieceVariation: 0`. **Troca a paleta** pela pintada do perfil, com o `splitAt` correspondente. Em `extract`, a paleta não muda; `--palette-variant default` também preserva a rampa anterior. `brickToneMode` não é alterado. |
 
 ### Opções no JSON
 
-Acrescente estes campos a uma receita existente e abra o arquivo na interface ou com `--recipe`. Se omitidos, os resultados da 2.6 não mudam.
+Acrescente estes campos a uma receita existente e abra o arquivo na interface ou com `--recipe`. Se omitidos, os resultados da 2.6 não mudam. `heightPolarity`, `seamlessMode` e `linearDownsample` também têm controles em **Ajustes avançados**; a opção **Legado** da polaridade remove o campo da receita.
 
 | Campo | Padrão | Efeito |
 | --- | --- | --- |
@@ -113,7 +114,7 @@ Acrescente estes campos a uma receita existente e abra o arquivo na interface ou
 
 Os filtros, o campo de tangentes, o mapa de detalhe e todas as grades de ruído dão a volta nas bordas do tile. Como as seis entradas 1K CC0 já são periódicas — incluindo o Azulejo floral no recorte 4× alinhado ao rejunte (`cropX: 0.5, cropY: 0.5`, fechando 2 × 2 flores inteiras) — os presets atuais usam `seamless: false` para não borrar 6% das bordas. Para fotos comuns ou recortes que não se repetem sozinhos, ative `--seamless` (ou **Costurar bordas** na interface) para aproximar as bordas em 6% e igualar os pixels extremos após a quantização. Confira sempre o mosaico 3×3.
 
-Para evitar a faixa duplicada de 1 px sem desligar a aproximação inicial, use `"seamlessMode": "periodic"`. Nesse modo, os pixels extremos são vizinhos no mosaico e não precisam ser idênticos.
+Para evitar a faixa duplicada de 1 px sem desligar a aproximação inicial, use `"seamlessMode": "periodic"` (na interface, **Modo da costura**; já é o padrão em novas importações). Nesse modo, os pixels extremos são vizinhos no mosaico e não precisam ser idênticos.
 
 ## Retoque e Godot
 
@@ -129,7 +130,7 @@ Para outros recortes ou tamanhos, fotos importadas ou quando o RGBA preparado n�
 
 Em **Ajustes avançados > Carregar receita JSON**, abra o arquivo de uma edição do mesmo perfil de material. Receitas antigas com 4 a 7 tons preservam as cores originais. Para redimensionar uma paleta, escolha de 8 a 16 tons. Nos estudos incluídos, a correspondência exata com uma receita de referência recupera o PNG verificado sem nova reamostragem.
 
-Em **Parâmetros > Direção de arte**, aplique Quake, Breath of Fire III ou Warcraft III sem trocar o modo de paleta. **Desfazer estilo** volta ao ajuste anterior ao último atalho; **Restaurar** volta aos valores do material.
+Em **Parâmetros > Direção de arte**, aplique Quake, Breath of Fire III ou Warcraft III sem trocar o modo de paleta, ou Guache limpo (Proposta), que troca a paleta pela pintada do perfil, exceto em **Extrair da foto**. **Desfazer estilo** volta ao ajuste anterior ao último atalho; **Restaurar** volta aos valores do material.
 
 ## Verificação
 

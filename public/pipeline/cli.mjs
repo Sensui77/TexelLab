@@ -66,7 +66,7 @@ node cli.mjs --input photo.jpg [--preset brick|stone|wood|tile|metal|plaster] [-
   --brick-tone-mode legacy|balanced   equilíbrio foto/altura no perfil brick
   --oklab-palette-resize    redimensiona a paleta em OKLab (padrão: sRGB legado)
   --smooth-noise            usa curva quintic de Perlin no ruído periódico
-  --style quake|bof3|warcraft3   aplica um estilo sem trocar o modo de paleta
+  --style quake|bof3|warcraft3|guache   aplica um estilo; só guache troca a paleta (pela pintada, exceto em extract)
   --simplify 0..100         tamanho das formas (Kuwahara)
   --kuwahara-mode legacy|soft4   quadrante vencedor ou média ponderada (padrão: legacy)
   --calm 0..100             zona morta: achata o que é calmo antes do filtro
@@ -108,6 +108,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       if (!['profile', 'extract'].includes(mode)) throw Error('Invalid --palette-mode');
       recipe.paletteMode = mode;
     }
+    const ramp = { palette: recipe.palette, splitAt: recipe.splitAt, paletteMode: recipe.paletteMode };
     // Individual flags override the shortcut; palette mode is its input, not an override.
     if (args.includes('--style')) Object.assign(recipe, artStylePatch(recipe, get('--style')));
     for (const [flag, key] of [['--edge-wear', 'edgeWear'], ['--piece-variation', 'pieceVariation']]) {
@@ -158,10 +159,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     }
     if (args.includes('--smooth-noise')) recipe.smoothNoise = true;
     if (args.includes('--no-smooth-noise')) recipe.smoothNoise = false;
-    if (args.includes('--palette-variant')) {
-      const patch = paletteVariantPatch(recipe.profile, get('--palette-variant'));
-      if (patch) Object.assign(recipe, patch);
-    }
+    // "default" gives back the ramp of the preset or recipe, even after a style that replaced it.
+    if (args.includes('--palette-variant'))
+      Object.assign(recipe, paletteVariantPatch(recipe.profile, get('--palette-variant')) ?? ramp);
     if (args.includes('--brush-mode')) {
       const mode = get('--brush-mode');
       if (mode !== 'legacy' && mode !== 'residual') throw Error('Invalid --brush-mode: expected legacy or residual.');

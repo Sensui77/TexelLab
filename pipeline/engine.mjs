@@ -15,6 +15,9 @@ const LIGHT_X = 0.56, LIGHT_Y = 0.83; // Magnitudes for a light at the top left.
 
 export const supportsPieceVariation = profile => profile === 'brick' || profile === 'stone' || profile === 'wood';
 
+// [ink, dither] of the guache shortcut. Any other profile uses [44, 8].
+const GUACHE_INK_DITHER = { brick: [48, 9], stone: [46, 12], wood: [42, 8], metal: [37, 8], tile: [32, 0], plaster: [36, 4] };
+
 export function artStylePatch({ profile, paletteMode }, style) {
   const extract = paletteMode === 'extract';
   switch (style) {
@@ -29,7 +32,16 @@ export function artStylePatch({ profile, paletteMode }, style) {
       edgeWear: 45, pieceVariation: profile === 'wood' ? 25 : 40, pieceVariationRamps: 4,
       ...(extract && { hueShift: 65 }),
     };
-    default: throw Error('Invalid --style: expected quake, bof3 or warcraft3.');
+    case 'guache': {
+      const [ink, dither] = GUACHE_INK_DITHER[profile] ?? [44, 8];
+      return {
+        ink, dither, kuwaharaMode: 'soft4', brushMode: 'residual', valueGrouping: 50, heightPolarity: 'auto', unifiedLight: true,
+        flatBrickFallback: true, seamlessMode: 'periodic', smoothNoise: true, edgeWear: 20, pieceVariation: 0,
+        // The only shortcut that replaces the ramp. Extracted ramps and profiles without a painted one keep theirs.
+        ...(!extract && PAINTED_PALETTES[profile] && paletteVariantPatch(profile, 'painted')),
+      };
+    }
+    default: throw Error('Invalid --style: expected quake, bof3, warcraft3 or guache');
   }
 }
 

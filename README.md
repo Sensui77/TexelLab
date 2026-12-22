@@ -40,12 +40,12 @@ Acrescente os campos desejados ao `recipe.json` exportado. Abra-o em **Ajustes a
 
 | Campo | Comportamento ao ativar | Padrão |
 | --- | --- | --- |
-| `heightPolarity` | `"auto"` detecta a polaridade de mapas não planos; `"normal"` mantém o mapa e `"inverted"` inverte-o. Guia, oclusão, relevo, volume e sombra projetada recebem a mesma altura. | Ausente: heurísticas legadas por passe. |
+| `heightPolarity` | `"auto"` detecta a polaridade de mapas não planos; `"normal"` mantém o mapa e `"inverted"` inverte-o. Guia, oclusão, relevo, volume e sombra projetada recebem a mesma altura. Na interface: **Polaridade da altura**, só em materiais com mapa. | Ausente: heurísticas legadas por passe. |
 | `unifiedLight` | `true` alinha o relevo à luz do volume e das sombras projetadas, com eixo `(0.56, 0.83)` e luz rebatida no sentido oposto. | `false` |
 | `flatBrickFallback` | `true` trata mapas com `P96.5 - P3.5 < 0.04` como ausentes em `brick`. `tile` não muda. | `false` |
-| `seamlessMode` | `"periodic"` mantém a aproximação das bordas com `seamless: true`, mas não duplica a última linha e coluna. | `"legacy"` |
+| `seamlessMode` | `"periodic"` mantém a aproximação das bordas com `seamless: true`, mas não duplica a última linha e coluna. Na interface: **Modo da costura**, com **Costurar bordas** ligado. | `"legacy"`; novas importações usam `"periodic"`. |
 | `paintingMode` | `"on"` mantém o filtro e o acabamento de pintura com os três controles em zero, sem ativar pinceladas, traço ou volume. `"off"` ignora os três valores; o interruptor em modos explícitos alterna o modo sem zerá-los. | `"auto"`: infere pelos três valores. |
-| `linearDownsample` | `true` reduz cor e altura em luz linear antes de voltar a sRGB. No CLI, use `--linear-downsample`. | `false`: reamostragem legada. |
+| `linearDownsample` | `true` reduz cor e altura em luz linear antes de voltar a sRGB. Na interface: **Reduzir em luz linear**. No CLI, use `--linear-downsample`. | `false`: reamostragem legada. |
 | `paletteMode` | `"extract"` gera a rampa (ou sub-rampas, se houver split) a partir do croma real da foto por faixa tonal em OKLab, preservando a família de matiz. No diálogo **Importar textura**, **Extrair da foto** é o novo padrão. No CLI: `--palette-mode extract`. | `"profile"`: paleta fixa do perfil. |
 | `hueShift` | `0..100` controla o hue shift sutil em `"extract"` (sombra mais fria em direção ao índigo, luz mais quente em direção ao dourado), atenuado em cinzas quase neutros. `0` mantém o croma literal. No CLI: `--hue-shift`. | `50` quando `"extract"`. |
 | `delightUniform` | `true` escala `L`, `a` e `b` proporcionalmente em OKLab durante o Delight, preservando a saturação relativa (`C/L`). Ativado por padrão ao importar com **Extrair da foto**. No CLI: `--delight-uniform`. | `false`: escala apenas `L`. |
@@ -73,7 +73,7 @@ node pipeline/cli.mjs --input public/materials/brick/original.jpg --height publi
 
 ## Direção de arte
 
-Em **Parâmetros > Direção de arte**, escolha **Quake** para um traço sombrio, **Breath of Fire III** para pixel art nítida ou **Warcraft III** para formas pintadas e peças com variação de cor. O atalho ajusta o material atual sem trocar a origem da paleta. **Desfazer estilo** recupera os parâmetros imediatamente anteriores ao último atalho; **Restaurar** volta aos do material. Os três atalhos não mudam os presets publicados.
+Em **Parâmetros > Direção de arte**, escolha **Quake** para um traço sombrio, **Breath of Fire III** para pixel art nítida, **Warcraft III** para formas pintadas e peças com variação de cor ou **Guache limpo (Proposta)** para planos lavados com poucos pixels soltos. Os três primeiros ajustam o material atual sem trocar a origem da paleta. O Guache limpo **troca a paleta** pela pintada do perfil, exceto em **Extrair da foto**. **Desfazer estilo** recupera os parâmetros imediatamente anteriores ao último atalho, inclusive a paleta; **Restaurar** volta aos do material. Os quatro atalhos não mudam os presets publicados.
 
 Os novos controles estão em **Ajustes avançados**. As rampas irmãs podem aumentar para até 2× ou 4× o total de cores do PNG e da paleta GPL. Para um orçamento de cores menor, escolha duas rampas ou deixe a variação em zero. O editor e a receita JSON continuam usando apenas a rampa base.
 
@@ -81,7 +81,7 @@ Os novos controles estão em **Ajustes avançados**. As rampas irmãs podem aume
 node pipeline/cli.mjs --input public/materials/brick/original.jpg --height public/materials/brick/height.jpg --preset brick --style warcraft3 --piece-variation-ramps 2 --out resultado
 ```
 
-No CLI, `--style quake|bof3|warcraft3` aplica o atalho sobre o preset ou o JSON carregado. Flags individuais prevalecem sobre o atalho. O JSON exportado já guarda os valores finais, então pode ser reaberto sem `--style`.
+No CLI, `--style quake|bof3|warcraft3|guache` aplica o atalho sobre o preset ou o JSON carregado. Flags individuais prevalecem sobre o atalho. Com `guache`, `--palette-mode extract` ou `--palette-variant default` preservam a rampa atual. O JSON exportado já guarda os valores finais, então pode ser reaberto sem `--style`.
 
 ## Acabamento da 2.2
 
@@ -158,6 +158,6 @@ O smoke test abre e encerra os servidores locais de prévia e desenvolvimento. P
 
 Os testes conferem as três bases históricas e os hashes RGBA/PNG dos seis presets renderizados pelo motor original da 2.6 (`scripts/baseline-2.6.json`), além do CLI, do determinismo, das rampas, das bordas e de cada pixel das nove cópias. O relatório registra `sha256Rgba` dos pixels decodificados, `sha256Png` do `illustrated.png` publicado e `sha256PngCli` da codificação atual do CLI. `painting` conta os índices que mudam ao desligar cada efeito isoladamente.
 
-As regressões das opções verificam a polaridade de pedra, a orientação da luz, tijolo com altura sintética 128, o azulejo raso, a emenda sem duplicação e a mudança de 0% para 1% de pinceladas em madeira. O smoke test confere também o desgaste convexo sem alterar o rejunte, as rampas irmãs, o Kuwahara periódico e os três atalhos do CLI, registrando o tempo em ms. Os testes de navegador cobrem a paridade com o CLI, a importação/exportação, a persistência, cinco larguras de tela e a página aberta do disco. A avaliação artística continua visual.
+As regressões das opções verificam a polaridade de pedra, a orientação da luz, tijolo com altura sintética 128, o azulejo raso, a emenda sem duplicação e a mudança de 0% para 1% de pinceladas em madeira. O smoke test confere também o desgaste convexo sem alterar o rejunte, as rampas irmãs, o Kuwahara periódico e os quatro atalhos do CLI, registrando o tempo em ms. Para o Guache limpo, compara a interface com o CLI nos seis materiais e registra pixels soltos, contraste de borda e, na pedra, pixels verdes. Os testes de navegador cobrem a paridade com o CLI, a importação/exportação, a persistência, cinco larguras de tela e a página aberta do disco. A avaliação artística continua visual.
 
 Materiais: cinco scans CC0 do Poly Haven e um material cerâmico procedural CC0 da TextureCan. As licenças das fontes estão em `src/assets/fonts/licenses/`.

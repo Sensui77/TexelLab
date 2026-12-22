@@ -1,0 +1,765 @@
+diff --git a/README.md b/README.md
+index b088187..063a35d 100644
+--- a/README.md
++++ b/README.md
+@@ -40,12 +40,12 @@ Acrescente os campos desejados ao `recipe.json` exportado. Abra-o em **Ajustes a
+ 
+ | Campo | Comportamento ao ativar | Padrão |
+ | --- | --- | --- |
+-| `heightPolarity` | `"auto"` detecta a polaridade de mapas não planos; `"normal"` mantém o mapa e `"inverted"` inverte-o. Guia, oclusão, relevo, volume e sombra projetada recebem a mesma altura. | Ausente: heurísticas legadas por passe. |
++| `heightPolarity` | `"auto"` detecta a polaridade de mapas não planos; `"normal"` mantém o mapa e `"inverted"` inverte-o. Guia, oclusão, relevo, volume e sombra projetada recebem a mesma altura. Na interface: **Polaridade da altura**, só em materiais com mapa. | Ausente: heurísticas legadas por passe. |
+ | `unifiedLight` | `true` alinha o relevo à luz do volume e das sombras projetadas, com eixo `(0.56, 0.83)` e luz rebatida no sentido oposto. | `false` |
+ | `flatBrickFallback` | `true` trata mapas com `P96.5 - P3.5 < 0.04` como ausentes em `brick`. `tile` não muda. | `false` |
+-| `seamlessMode` | `"periodic"` mantém a aproximação das bordas com `seamless: true`, mas não duplica a última linha e coluna. | `"legacy"` |
++| `seamlessMode` | `"periodic"` mantém a aproximação das bordas com `seamless: true`, mas não duplica a última linha e coluna. Na interface: **Modo da costura**, com **Costurar bordas** ligado. | `"legacy"`; novas importações usam `"periodic"`. |
+ | `paintingMode` | `"on"` mantém o filtro e o acabamento de pintura com os três controles em zero, sem ativar pinceladas, traço ou volume. `"off"` ignora os três valores; o interruptor em modos explícitos alterna o modo sem zerá-los. | `"auto"`: infere pelos três valores. |
+-| `linearDownsample` | `true` reduz cor e altura em luz linear antes de voltar a sRGB. No CLI, use `--linear-downsample`. | `false`: reamostragem legada. |
++| `linearDownsample` | `true` reduz cor e altura em luz linear antes de voltar a sRGB. Na interface: **Reduzir em luz linear**. No CLI, use `--linear-downsample`. | `false`: reamostragem legada. |
+ | `paletteMode` | `"extract"` gera a rampa (ou sub-rampas, se houver split) a partir do croma real da foto por faixa tonal em OKLab, preservando a família de matiz. No diálogo **Importar textura**, **Extrair da foto** é o novo padrão. No CLI: `--palette-mode extract`. | `"profile"`: paleta fixa do perfil. |
+ | `hueShift` | `0..100` controla o hue shift sutil em `"extract"` (sombra mais fria em direção ao índigo, luz mais quente em direção ao dourado), atenuado em cinzas quase neutros. `0` mantém o croma literal. No CLI: `--hue-shift`. | `50` quando `"extract"`. |
+ | `delightUniform` | `true` escala `L`, `a` e `b` proporcionalmente em OKLab durante o Delight, preservando a saturação relativa (`C/L`). Ativado por padrão ao importar com **Extrair da foto**. No CLI: `--delight-uniform`. | `false`: escala apenas `L`. |
+@@ -73,7 +73,7 @@ node pipeline/cli.mjs --input public/materials/brick/original.jpg --height publi
+ 
+ ## Direção de arte
+ 
+-Em **Parâmetros > Direção de arte**, escolha **Quake** para um traço sombrio, **Breath of Fire III** para pixel art nítida ou **Warcraft III** para formas pintadas e peças com variação de cor. O atalho ajusta o material atual sem trocar a origem da paleta. **Desfazer estilo** recupera os parâmetros imediatamente anteriores ao último atalho; **Restaurar** volta aos do material. Os três atalhos não mudam os presets publicados.
++Em **Parâmetros > Direção de arte**, escolha **Quake** para um traço sombrio, **Breath of Fire III** para pixel art nítida, **Warcraft III** para formas pintadas e peças com variação de cor ou **Guache limpo (Proposta)** para planos lavados com poucos pixels soltos. Os três primeiros ajustam o material atual sem trocar a origem da paleta. O Guache limpo **troca a paleta** pela pintada do perfil, exceto em **Extrair da foto**. **Desfazer estilo** recupera os parâmetros imediatamente anteriores ao último atalho, inclusive a paleta; **Restaurar** volta aos do material. Os quatro atalhos não mudam os presets publicados.
+ 
+ Os novos controles estão em **Ajustes avançados**. As rampas irmãs podem aumentar para até 2× ou 4× o total de cores do PNG e da paleta GPL. Para um orçamento de cores menor, escolha duas rampas ou deixe a variação em zero. O editor e a receita JSON continuam usando apenas a rampa base.
+ 
+@@ -81,7 +81,7 @@ Os novos controles estão em **Ajustes avançados**. As rampas irmãs podem aume
+ node pipeline/cli.mjs --input public/materials/brick/original.jpg --height public/materials/brick/height.jpg --preset brick --style warcraft3 --piece-variation-ramps 2 --out resultado
+ ```
+ 
+-No CLI, `--style quake|bof3|warcraft3` aplica o atalho sobre o preset ou o JSON carregado. Flags individuais prevalecem sobre o atalho. O JSON exportado já guarda os valores finais, então pode ser reaberto sem `--style`.
++No CLI, `--style quake|bof3|warcraft3|guache` aplica o atalho sobre o preset ou o JSON carregado. Flags individuais prevalecem sobre o atalho. Com `guache`, `--palette-mode extract` ou `--palette-variant default` preservam a rampa atual. O JSON exportado já guarda os valores finais, então pode ser reaberto sem `--style`.
+ 
+ ## Acabamento da 2.2
+ 
+@@ -158,6 +158,6 @@ O smoke test abre e encerra os servidores locais de prévia e desenvolvimento. P
+ 
+ Os testes conferem as três bases históricas e os hashes RGBA/PNG dos seis presets renderizados pelo motor original da 2.6 (`scripts/baseline-2.6.json`), além do CLI, do determinismo, das rampas, das bordas e de cada pixel das nove cópias. O relatório registra `sha256Rgba` dos pixels decodificados, `sha256Png` do `illustrated.png` publicado e `sha256PngCli` da codificação atual do CLI. `painting` conta os índices que mudam ao desligar cada efeito isoladamente.
+ 
+-As regressões das opções verificam a polaridade de pedra, a orientação da luz, tijolo com altura sintética 128, o azulejo raso, a emenda sem duplicação e a mudança de 0% para 1% de pinceladas em madeira. O smoke test confere também o desgaste convexo sem alterar o rejunte, as rampas irmãs, o Kuwahara periódico e os três atalhos do CLI, registrando o tempo em ms. Os testes de navegador cobrem a paridade com o CLI, a importação/exportação, a persistência, cinco larguras de tela e a página aberta do disco. A avaliação artística continua visual.
++As regressões das opções verificam a polaridade de pedra, a orientação da luz, tijolo com altura sintética 128, o azulejo raso, a emenda sem duplicação e a mudança de 0% para 1% de pinceladas em madeira. O smoke test confere também o desgaste convexo sem alterar o rejunte, as rampas irmãs, o Kuwahara periódico e os quatro atalhos do CLI, registrando o tempo em ms. Para o Guache limpo, compara a interface com o CLI nos seis materiais e registra pixels soltos, contraste de borda e, na pedra, pixels verdes. Os testes de navegador cobrem a paridade com o CLI, a importação/exportação, a persistência, cinco larguras de tela e a página aberta do disco. A avaliação artística continua visual.
+ 
+ Materiais: cinco scans CC0 do Poly Haven e um material cerâmico procedural CC0 da TextureCan. As licenças das fontes estão em `src/assets/fonts/licenses/`.
+diff --git a/pipeline/README.md b/pipeline/README.md
+index 4fddd68..fa65baa 100644
+--- a/pipeline/README.md
++++ b/pipeline/README.md
+@@ -61,17 +61,18 @@ Para reproduzir uma receita, use `--recipe` e os arquivos de origem corresponden
+ 
+ ### Atalhos de estilo
+ 
+-`--style quake|bof3|warcraft3` aplica somente os ajustes abaixo, sobre o preset ou `--recipe`. Flags individuais substituem os valores do atalho. O `paletteMode` atual permanece intacto, e o JSON exportado guarda os ajustes finais sem depender de `--style` para reprodução.
++`--style quake|bof3|warcraft3|guache` aplica somente os ajustes abaixo, sobre o preset ou `--recipe`. Flags individuais substituem os valores do atalho. Só `guache` troca a paleta; os outros três mantêm o `paletteMode` atual intacto. O JSON exportado guarda os ajustes finais sem depender de `--style` para reprodução.
+ 
+ | Estilo | Ajustes |
+ | --- | --- |
+ | `quake` | `ink: 48`, `dither: 14`, Kuwahara `soft4`, polaridade `auto`, luz unificada, `edgeWear: 15`, `pieceVariation: 0`. Em `extract`, `hueShift: 25`. |
+ | `bof3` | `ink: 32`, `dither: 0`, Kuwahara `legacy`, `edgeWear: 0`, `pieceVariation: 0`. Ideal para traços finos e azulejos de 128 px. |
+ | `warcraft3` | `ink: 42`, `dither: 8`, Kuwahara `soft4`, polaridade `auto`, luz unificada, `flatBrickFallback`, costura em modo `periodic`, tom de tijolo `balanced` e `smoothNoise`. `edgeWear: 45`, `pieceVariation: 40` (25 em madeira), 4 rampas irmãs e `hueShift: 65` em `extract`. Não liga a costura se `seamless` estiver desligado. |
++| `guache` | `ink`/`dither` por perfil: brick 48/9, stone 46/12, wood 42/8, metal 37/8, tile 32/0, plaster 36/4 e 44/8 nos demais. Kuwahara `soft4`, `brushMode: "residual"`, `valueGrouping: 50`, polaridade `auto`, luz unificada, `flatBrickFallback`, costura em modo `periodic`, `smoothNoise`, `edgeWear: 20` e `pieceVariation: 0`. **Troca a paleta** pela pintada do perfil, com o `splitAt` correspondente. Em `extract`, a paleta não muda; `--palette-variant default` também preserva a rampa anterior. `brickToneMode` não é alterado. |
+ 
+ ### Opções no JSON
+ 
+-Acrescente estes campos a uma receita existente e abra o arquivo na interface ou com `--recipe`. Se omitidos, os resultados da 2.6 não mudam.
++Acrescente estes campos a uma receita existente e abra o arquivo na interface ou com `--recipe`. Se omitidos, os resultados da 2.6 não mudam. `heightPolarity`, `seamlessMode` e `linearDownsample` também têm controles em **Ajustes avançados**; a opção **Legado** da polaridade remove o campo da receita.
+ 
+ | Campo | Padrão | Efeito |
+ | --- | --- | --- |
+@@ -113,7 +114,7 @@ Acrescente estes campos a uma receita existente e abra o arquivo na interface ou
+ 
+ Os filtros, o campo de tangentes, o mapa de detalhe e todas as grades de ruído dão a volta nas bordas do tile. Como as seis entradas 1K CC0 já são periódicas — incluindo o Azulejo floral no recorte 4× alinhado ao rejunte (`cropX: 0.5, cropY: 0.5`, fechando 2 × 2 flores inteiras) — os presets atuais usam `seamless: false` para não borrar 6% das bordas. Para fotos comuns ou recortes que não se repetem sozinhos, ative `--seamless` (ou **Costurar bordas** na interface) para aproximar as bordas em 6% e igualar os pixels extremos após a quantização. Confira sempre o mosaico 3×3.
+ 
+-Para evitar a faixa duplicada de 1 px sem desligar a aproximação inicial, use `"seamlessMode": "periodic"`. Nesse modo, os pixels extremos são vizinhos no mosaico e não precisam ser idênticos.
++Para evitar a faixa duplicada de 1 px sem desligar a aproximação inicial, use `"seamlessMode": "periodic"` (na interface, **Modo da costura**; já é o padrão em novas importações). Nesse modo, os pixels extremos são vizinhos no mosaico e não precisam ser idênticos.
+ 
+ ## Retoque e Godot
+ 
+@@ -129,7 +130,7 @@ Para outros recortes ou tamanhos, fotos importadas ou quando o RGBA preparado n
+ 
+ Em **Ajustes avançados > Carregar receita JSON**, abra o arquivo de uma edição do mesmo perfil de material. Receitas antigas com 4 a 7 tons preservam as cores originais. Para redimensionar uma paleta, escolha de 8 a 16 tons. Nos estudos incluídos, a correspondência exata com uma receita de referência recupera o PNG verificado sem nova reamostragem.
+ 
+-Em **Parâmetros > Direção de arte**, aplique Quake, Breath of Fire III ou Warcraft III sem trocar o modo de paleta. **Desfazer estilo** volta ao ajuste anterior ao último atalho; **Restaurar** volta aos valores do material.
++Em **Parâmetros > Direção de arte**, aplique Quake, Breath of Fire III ou Warcraft III sem trocar o modo de paleta, ou Guache limpo (Proposta), que troca a paleta pela pintada do perfil, exceto em **Extrair da foto**. **Desfazer estilo** volta ao ajuste anterior ao último atalho; **Restaurar** volta aos valores do material.
+ 
+ ## Verificação
+ 
+diff --git a/pipeline/cli.mjs b/pipeline/cli.mjs
+index 3681fa1..14aae93 100644
+--- a/pipeline/cli.mjs
++++ b/pipeline/cli.mjs
+@@ -66,7 +66,7 @@ node cli.mjs --input photo.jpg [--preset brick|stone|wood|tile|metal|plaster] [-
+   --brick-tone-mode legacy|balanced   equilíbrio foto/altura no perfil brick
+   --oklab-palette-resize    redimensiona a paleta em OKLab (padrão: sRGB legado)
+   --smooth-noise            usa curva quintic de Perlin no ruído periódico
+-  --style quake|bof3|warcraft3   aplica um estilo sem trocar o modo de paleta
++  --style quake|bof3|warcraft3|guache   aplica um estilo; só guache troca a paleta (pela pintada, exceto em extract)
+   --simplify 0..100         tamanho das formas (Kuwahara)
+   --kuwahara-mode legacy|soft4   quadrante vencedor ou média ponderada (padrão: legacy)
+   --calm 0..100             zona morta: achata o que é calmo antes do filtro
+@@ -108,6 +108,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
+       if (!['profile', 'extract'].includes(mode)) throw Error('Invalid --palette-mode');
+       recipe.paletteMode = mode;
+     }
++    const ramp = { palette: recipe.palette, splitAt: recipe.splitAt, paletteMode: recipe.paletteMode };
+     // Individual flags override the shortcut; palette mode is its input, not an override.
+     if (args.includes('--style')) Object.assign(recipe, artStylePatch(recipe, get('--style')));
+     for (const [flag, key] of [['--edge-wear', 'edgeWear'], ['--piece-variation', 'pieceVariation']]) {
+@@ -158,10 +159,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
+     }
+     if (args.includes('--smooth-noise')) recipe.smoothNoise = true;
+     if (args.includes('--no-smooth-noise')) recipe.smoothNoise = false;
+-    if (args.includes('--palette-variant')) {
+-      const patch = paletteVariantPatch(recipe.profile, get('--palette-variant'));
+-      if (patch) Object.assign(recipe, patch);
+-    }
++    // "default" gives back the ramp of the preset or recipe, even after a style that replaced it.
++    if (args.includes('--palette-variant'))
++      Object.assign(recipe, paletteVariantPatch(recipe.profile, get('--palette-variant')) ?? ramp);
+     if (args.includes('--brush-mode')) {
+       const mode = get('--brush-mode');
+       if (mode !== 'legacy' && mode !== 'residual') throw Error('Invalid --brush-mode: expected legacy or residual.');
+diff --git a/pipeline/engine.d.mts b/pipeline/engine.d.mts
+index c6f02cd..c28e359 100644
+--- a/pipeline/engine.d.mts
++++ b/pipeline/engine.d.mts
+@@ -6,7 +6,7 @@ export type PaletteMode = 'profile' | 'extract'
+ export type SplitMode = 'legacy' | 'single' | 'kmeans2'
+ export type BrickToneMode = 'legacy' | 'balanced'
+ export type KuwaharaMode = 'legacy' | 'soft4'
+-export type ArtStyle = 'quake' | 'bof3' | 'warcraft3'
++export type ArtStyle = 'quake' | 'bof3' | 'warcraft3' | 'guache'
+ export type BrushMode = 'legacy' | 'residual'
+ export type PaletteVariant = 'default' | 'painted'
+ 
+@@ -76,7 +76,8 @@ export function normalizeRecipe<T extends object>(recipe: T): Omit<T, keyof Norm
+ export function supportsPieceVariation(profile: string): boolean
+ export function artStylePatch(recipe: Pick<EngineRecipe, 'profile' | 'paletteMode'>, style: ArtStyle): Partial<Pick<EngineRecipe,
+   'ink' | 'dither' | 'kuwaharaMode' | 'heightPolarity' | 'unifiedLight' | 'flatBrickFallback' | 'seamlessMode' |
+-  'brickToneMode' | 'smoothNoise' | 'edgeWear' | 'pieceVariation' | 'pieceVariationRamps' | 'hueShift'>>
++  'brickToneMode' | 'smoothNoise' | 'edgeWear' | 'pieceVariation' | 'pieceVariationRamps' | 'hueShift' |
++  'brushMode' | 'valueGrouping' | 'palette' | 'splitAt' | 'paletteMode'>>
+ export const PAINTED_PALETTES: Readonly<Record<'brick' | 'stone' | 'wood' | 'tile' | 'metal' | 'plaster', readonly string[]>>
+ export const PAINTED_SPLIT_AT: Readonly<{ stone: 8; metal: 6 }>
+ export function paletteVariantPatch(profile: string, variant: PaletteVariant): { palette: string[]; splitAt: number; paletteMode: 'profile' } | null
+diff --git a/pipeline/engine.mjs b/pipeline/engine.mjs
+index 5a9b8c5..27cd586 100644
+--- a/pipeline/engine.mjs
++++ b/pipeline/engine.mjs
+@@ -15,6 +15,9 @@ const LIGHT_X = 0.56, LIGHT_Y = 0.83; // Magnitudes for a light at the top left.
+ 
+ export const supportsPieceVariation = profile => profile === 'brick' || profile === 'stone' || profile === 'wood';
+ 
++// [ink, dither] of the guache shortcut. Any other profile uses [44, 8].
++const GUACHE_INK_DITHER = { brick: [48, 9], stone: [46, 12], wood: [42, 8], metal: [37, 8], tile: [32, 0], plaster: [36, 4] };
++
+ export function artStylePatch({ profile, paletteMode }, style) {
+   const extract = paletteMode === 'extract';
+   switch (style) {
+@@ -29,7 +32,16 @@ export function artStylePatch({ profile, paletteMode }, style) {
+       edgeWear: 45, pieceVariation: profile === 'wood' ? 25 : 40, pieceVariationRamps: 4,
+       ...(extract && { hueShift: 65 }),
+     };
+-    default: throw Error('Invalid --style: expected quake, bof3 or warcraft3.');
++    case 'guache': {
++      const [ink, dither] = GUACHE_INK_DITHER[profile] ?? [44, 8];
++      return {
++        ink, dither, kuwaharaMode: 'soft4', brushMode: 'residual', valueGrouping: 50, heightPolarity: 'auto', unifiedLight: true,
++        flatBrickFallback: true, seamlessMode: 'periodic', smoothNoise: true, edgeWear: 20, pieceVariation: 0,
++        // The only shortcut that replaces the ramp. Extracted ramps and profiles without a painted one keep theirs.
++        ...(!extract && PAINTED_PALETTES[profile] && paletteVariantPatch(profile, 'painted')),
++      };
++    }
++    default: throw Error('Invalid --style: expected quake, bof3, warcraft3 or guache');
+   }
+ }
+ 
+diff --git a/public/pipeline/README.md b/public/pipeline/README.md
+index 4fddd68..fa65baa 100644
+--- a/public/pipeline/README.md
++++ b/public/pipeline/README.md
+@@ -61,17 +61,18 @@ Para reproduzir uma receita, use `--recipe` e os arquivos de origem corresponden
+ 
+ ### Atalhos de estilo
+ 
+-`--style quake|bof3|warcraft3` aplica somente os ajustes abaixo, sobre o preset ou `--recipe`. Flags individuais substituem os valores do atalho. O `paletteMode` atual permanece intacto, e o JSON exportado guarda os ajustes finais sem depender de `--style` para reprodução.
++`--style quake|bof3|warcraft3|guache` aplica somente os ajustes abaixo, sobre o preset ou `--recipe`. Flags individuais substituem os valores do atalho. Só `guache` troca a paleta; os outros três mantêm o `paletteMode` atual intacto. O JSON exportado guarda os ajustes finais sem depender de `--style` para reprodução.
+ 
+ | Estilo | Ajustes |
+ | --- | --- |
+ | `quake` | `ink: 48`, `dither: 14`, Kuwahara `soft4`, polaridade `auto`, luz unificada, `edgeWear: 15`, `pieceVariation: 0`. Em `extract`, `hueShift: 25`. |
+ | `bof3` | `ink: 32`, `dither: 0`, Kuwahara `legacy`, `edgeWear: 0`, `pieceVariation: 0`. Ideal para traços finos e azulejos de 128 px. |
+ | `warcraft3` | `ink: 42`, `dither: 8`, Kuwahara `soft4`, polaridade `auto`, luz unificada, `flatBrickFallback`, costura em modo `periodic`, tom de tijolo `balanced` e `smoothNoise`. `edgeWear: 45`, `pieceVariation: 40` (25 em madeira), 4 rampas irmãs e `hueShift: 65` em `extract`. Não liga a costura se `seamless` estiver desligado. |
++| `guache` | `ink`/`dither` por perfil: brick 48/9, stone 46/12, wood 42/8, metal 37/8, tile 32/0, plaster 36/4 e 44/8 nos demais. Kuwahara `soft4`, `brushMode: "residual"`, `valueGrouping: 50`, polaridade `auto`, luz unificada, `flatBrickFallback`, costura em modo `periodic`, `smoothNoise`, `edgeWear: 20` e `pieceVariation: 0`. **Troca a paleta** pela pintada do perfil, com o `splitAt` correspondente. Em `extract`, a paleta não muda; `--palette-variant default` também preserva a rampa anterior. `brickToneMode` não é alterado. |
+ 
+ ### Opções no JSON
+ 
+-Acrescente estes campos a uma receita existente e abra o arquivo na interface ou com `--recipe`. Se omitidos, os resultados da 2.6 não mudam.
++Acrescente estes campos a uma receita existente e abra o arquivo na interface ou com `--recipe`. Se omitidos, os resultados da 2.6 não mudam. `heightPolarity`, `seamlessMode` e `linearDownsample` também têm controles em **Ajustes avançados**; a opção **Legado** da polaridade remove o campo da receita.
+ 
+ | Campo | Padrão | Efeito |
+ | --- | --- | --- |
+@@ -113,7 +114,7 @@ Acrescente estes campos a uma receita existente e abra o arquivo na interface ou
+ 
+ Os filtros, o campo de tangentes, o mapa de detalhe e todas as grades de ruído dão a volta nas bordas do tile. Como as seis entradas 1K CC0 já são periódicas — incluindo o Azulejo floral no recorte 4× alinhado ao rejunte (`cropX: 0.5, cropY: 0.5`, fechando 2 × 2 flores inteiras) — os presets atuais usam `seamless: false` para não borrar 6% das bordas. Para fotos comuns ou recortes que não se repetem sozinhos, ative `--seamless` (ou **Costurar bordas** na interface) para aproximar as bordas em 6% e igualar os pixels extremos após a quantização. Confira sempre o mosaico 3×3.
+ 
+-Para evitar a faixa duplicada de 1 px sem desligar a aproximação inicial, use `"seamlessMode": "periodic"`. Nesse modo, os pixels extremos são vizinhos no mosaico e não precisam ser idênticos.
++Para evitar a faixa duplicada de 1 px sem desligar a aproximação inicial, use `"seamlessMode": "periodic"` (na interface, **Modo da costura**; já é o padrão em novas importações). Nesse modo, os pixels extremos são vizinhos no mosaico e não precisam ser idênticos.
+ 
+ ## Retoque e Godot
+ 
+@@ -129,7 +130,7 @@ Para outros recortes ou tamanhos, fotos importadas ou quando o RGBA preparado n
+ 
+ Em **Ajustes avançados > Carregar receita JSON**, abra o arquivo de uma edição do mesmo perfil de material. Receitas antigas com 4 a 7 tons preservam as cores originais. Para redimensionar uma paleta, escolha de 8 a 16 tons. Nos estudos incluídos, a correspondência exata com uma receita de referência recupera o PNG verificado sem nova reamostragem.
+ 
+-Em **Parâmetros > Direção de arte**, aplique Quake, Breath of Fire III ou Warcraft III sem trocar o modo de paleta. **Desfazer estilo** volta ao ajuste anterior ao último atalho; **Restaurar** volta aos valores do material.
++Em **Parâmetros > Direção de arte**, aplique Quake, Breath of Fire III ou Warcraft III sem trocar o modo de paleta, ou Guache limpo (Proposta), que troca a paleta pela pintada do perfil, exceto em **Extrair da foto**. **Desfazer estilo** volta ao ajuste anterior ao último atalho; **Restaurar** volta aos valores do material.
+ 
+ ## Verificação
+ 
+diff --git a/public/pipeline/cli.mjs b/public/pipeline/cli.mjs
+index 3681fa1..14aae93 100644
+--- a/public/pipeline/cli.mjs
++++ b/public/pipeline/cli.mjs
+@@ -66,7 +66,7 @@ node cli.mjs --input photo.jpg [--preset brick|stone|wood|tile|metal|plaster] [-
+   --brick-tone-mode legacy|balanced   equilíbrio foto/altura no perfil brick
+   --oklab-palette-resize    redimensiona a paleta em OKLab (padrão: sRGB legado)
+   --smooth-noise            usa curva quintic de Perlin no ruído periódico
+-  --style quake|bof3|warcraft3   aplica um estilo sem trocar o modo de paleta
++  --style quake|bof3|warcraft3|guache   aplica um estilo; só guache troca a paleta (pela pintada, exceto em extract)
+   --simplify 0..100         tamanho das formas (Kuwahara)
+   --kuwahara-mode legacy|soft4   quadrante vencedor ou média ponderada (padrão: legacy)
+   --calm 0..100             zona morta: achata o que é calmo antes do filtro
+@@ -108,6 +108,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
+       if (!['profile', 'extract'].includes(mode)) throw Error('Invalid --palette-mode');
+       recipe.paletteMode = mode;
+     }
++    const ramp = { palette: recipe.palette, splitAt: recipe.splitAt, paletteMode: recipe.paletteMode };
+     // Individual flags override the shortcut; palette mode is its input, not an override.
+     if (args.includes('--style')) Object.assign(recipe, artStylePatch(recipe, get('--style')));
+     for (const [flag, key] of [['--edge-wear', 'edgeWear'], ['--piece-variation', 'pieceVariation']]) {
+@@ -158,10 +159,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
+     }
+     if (args.includes('--smooth-noise')) recipe.smoothNoise = true;
+     if (args.includes('--no-smooth-noise')) recipe.smoothNoise = false;
+-    if (args.includes('--palette-variant')) {
+-      const patch = paletteVariantPatch(recipe.profile, get('--palette-variant'));
+-      if (patch) Object.assign(recipe, patch);
+-    }
++    // "default" gives back the ramp of the preset or recipe, even after a style that replaced it.
++    if (args.includes('--palette-variant'))
++      Object.assign(recipe, paletteVariantPatch(recipe.profile, get('--palette-variant')) ?? ramp);
+     if (args.includes('--brush-mode')) {
+       const mode = get('--brush-mode');
+       if (mode !== 'legacy' && mode !== 'residual') throw Error('Invalid --brush-mode: expected legacy or residual.');
+diff --git a/public/pipeline/engine.mjs b/public/pipeline/engine.mjs
+index 5a9b8c5..27cd586 100644
+--- a/public/pipeline/engine.mjs
++++ b/public/pipeline/engine.mjs
+@@ -15,6 +15,9 @@ const LIGHT_X = 0.56, LIGHT_Y = 0.83; // Magnitudes for a light at the top left.
+ 
+ export const supportsPieceVariation = profile => profile === 'brick' || profile === 'stone' || profile === 'wood';
+ 
++// [ink, dither] of the guache shortcut. Any other profile uses [44, 8].
++const GUACHE_INK_DITHER = { brick: [48, 9], stone: [46, 12], wood: [42, 8], metal: [37, 8], tile: [32, 0], plaster: [36, 4] };
++
+ export function artStylePatch({ profile, paletteMode }, style) {
+   const extract = paletteMode === 'extract';
+   switch (style) {
+@@ -29,7 +32,16 @@ export function artStylePatch({ profile, paletteMode }, style) {
+       edgeWear: 45, pieceVariation: profile === 'wood' ? 25 : 40, pieceVariationRamps: 4,
+       ...(extract && { hueShift: 65 }),
+     };
+-    default: throw Error('Invalid --style: expected quake, bof3 or warcraft3.');
++    case 'guache': {
++      const [ink, dither] = GUACHE_INK_DITHER[profile] ?? [44, 8];
++      return {
++        ink, dither, kuwaharaMode: 'soft4', brushMode: 'residual', valueGrouping: 50, heightPolarity: 'auto', unifiedLight: true,
++        flatBrickFallback: true, seamlessMode: 'periodic', smoothNoise: true, edgeWear: 20, pieceVariation: 0,
++        // The only shortcut that replaces the ramp. Extracted ramps and profiles without a painted one keep theirs.
++        ...(!extract && PAINTED_PALETTES[profile] && paletteVariantPatch(profile, 'painted')),
++      };
++    }
++    default: throw Error('Invalid --style: expected quake, bof3, warcraft3 or guache');
+   }
+ }
+ 
+diff --git a/scripts/smoke-test.mjs b/scripts/smoke-test.mjs
+index 0583d3c..fba3384 100644
+--- a/scripts/smoke-test.mjs
++++ b/scripts/smoke-test.mjs
+@@ -9,7 +9,7 @@ import sharp from 'sharp';
+ import { unzipSync } from 'fflate';
+ import { createServer, preview } from 'vite';
+ import { decodeFile, encodeTile } from '../pipeline/cli.mjs';
+-import { isPalette, normalizeRecipe, PAINTED_PALETTES, paletteVariantPatch, periodicNoise, resizePalette, stylize } from '../pipeline/engine.mjs';
++import { artStylePatch, isPalette, normalizeRecipe, PAINTED_PALETTES, paletteVariantPatch, periodicNoise, resizePalette, stylize } from '../pipeline/engine.mjs';
+ import { checkGpl, checkMosaic, checkPng, sha256 } from './check-output.mjs';
+ 
+ const localServer = { host: '127.0.0.1', port: 0, open: false };
+@@ -134,6 +134,8 @@ async function checkCliStyles() {
+     ['bof3', 'tile', 'profile', { ink: 32, dither: 0, kuwaharaMode: 'legacy', edgeWear: 0, pieceVariation: 0 }],
+     ['warcraft3', 'wood', 'extract', { ...shared, ink: 42, dither: 8, edgeWear: 45, pieceVariation: 25, pieceVariationRamps: 4, hueShift: 65,
+       flatBrickFallback: true, seamlessMode: 'periodic', brickToneMode: 'balanced', smoothNoise: true }],
++    ['guache', 'metal', 'profile', { ...shared, ink: 37, dither: 8, splitAt: 6 }],
++    ['guache', 'stone', 'extract', { ...shared, ink: 46, dither: 12, splitAt: 8 }],
+   ];
+   try {
+     for (const [style, id, paletteMode, expected] of cases) {
+@@ -169,6 +171,62 @@ async function checkCliStyles() {
+   } finally { await fs.rm(dir, { recursive: true, force: true }); }
+ }
+ 
++// Guache is the only shortcut that replaces the ramp, and never over an extracted one.
++async function checkGuacheStyle() {
++  const presets = JSON.parse(await fs.readFile('pipeline/presets.json', 'utf8'));
++  const shared = { kuwaharaMode: 'soft4', brushMode: 'residual', valueGrouping: 50, heightPolarity: 'auto', unifiedLight: true,
++    flatBrickFallback: true, seamlessMode: 'periodic', smoothNoise: true, edgeWear: 20, pieceVariation: 0 };
++  const inkDither = { brick: [48, 9], stone: [46, 12], wood: [42, 8], metal: [37, 8], tile: [32, 0], plaster: [36, 4], generic: [44, 8] };
++  for (const [profile, [ink, dither]] of Object.entries(inkDither)) {
++    // Exact keys: brickToneMode, for one, must stay out of the patch.
++    assert.deepEqual(artStylePatch({ profile, paletteMode: 'extract' }, 'guache'), { ink, dither, ...shared }, `${profile}: wrong extract patch`);
++    const ramp = PAINTED_PALETTES[profile] ? paletteVariantPatch(profile, 'painted') : {};
++    for (const paletteMode of ['profile', undefined])
++      assert.deepEqual(artStylePatch({ profile, paletteMode }, 'guache'), { ink, dither, ...shared, ...ramp }, `${profile}: wrong profile patch`);
++  }
++
++  const dir = await fs.mkdtemp(path.join(tmpdir(), 'texellab-guache-'));
++  const exec = promisify(execFile), input = path.join(dir, 'input.json');
++  const run = async (id, ...args) => {
++    await exec(process.execPath, ['pipeline/cli.mjs', '--input', `public/materials/${id}/original.jpg`,
++      '--height', `public/materials/${id}/height.jpg`, '--preset', id, '--size', '64', '--out', dir, ...args]);
++    return JSON.parse(await fs.readFile(path.join(dir, 'recipe.json'), 'utf8'));
++  };
++  const ramp = ({ palette, splitAt = 0, paletteMode = 'profile' }) => ({ palette, splitAt, paletteMode });
++  try {
++    for (const id of ['stone', 'brick']) {
++      const preset = presets.find(p => p.id === id), extract = { ...ramp(preset), paletteMode: 'extract' };
++      assert.deepEqual(ramp(await run(id, '--style', 'guache')), paletteVariantPatch(id, 'painted'));
++      const flagged = await run(id, '--style', 'guache', '--palette-mode', 'extract');
++      assert.deepEqual([ramp(flagged), flagged.brushMode], [extract, 'residual'], `${id}: --palette-mode extract stored the painted ramp`);
++      const edited = { ...preset, ...resizePalette(preset, 10), paletteMode: 'extract', hueShift: 35, brickToneMode: 'balanced' };
++      await fs.writeFile(input, JSON.stringify(edited));
++      const replayed = await run(id, '--recipe', input, '--style', 'guache');
++      assert.deepEqual([ramp(replayed), replayed.brushMode, replayed.hueShift, replayed.brickToneMode], [ramp(edited), 'residual', 35, 'balanced'],
++        `${id}: --recipe in extract mode lost its ramp`);
++      const kept = await run(id, '--style', 'guache', '--palette-variant', 'default');
++      assert.deepEqual([ramp(kept), kept.brushMode], [ramp(preset), 'residual'], `${id}: --palette-variant default did not override the shortcut`);
++    }
++    await fs.writeFile(input, JSON.stringify({ ...presets[0], id: 'generic', profile: 'generic' }));
++    const generic = await run('brick', '--recipe', input, '--style', 'guache');
++    assert.deepEqual([generic.ink, generic.dither, generic.palette], [44, 8, presets[0].palette], 'Unknown profile did not use the generic guache');
++    await assert.rejects(run('brick', '--style', 'bad'), /Invalid --style: expected quake, bof3, warcraft3 or guache/);
++
++    // No preset is seamless, so the periodic mode only shows with the seam on.
++    const sewn = await run('brick', '--style', 'guache', '--seamless');
++    assert.deepEqual([sewn.seamless, sewn.seamlessMode], [true, 'periodic']);
++    const { pixels } = await checkPng(path.join(dir, 'illustrated.png'), sewn);
++    const [rgb, height] = await studyInputs(sewn), n = sewn.size;
++    const legacy = stylize(rgb, height, { ...sewn, seamlessMode: 'legacy' }).pixels;
++    const open = stylize(rgb, height, { ...sewn, seamless: false }).pixels;
++    const same = (a, b) => Buffer.from(a.buffer, a.byteOffset, a.length).equals(Buffer.from(b.buffer, b.byteOffset, b.length));
++    const firstRowCopied = p => same(p.subarray(0, n * 4), p.subarray((n - 1) * n * 4));
++    assert(!same(pixels, open), '--seamless had no effect with guache');
++    assert(firstRowCopied(legacy) && !firstRowCopied(pixels), 'Guache duplicated the border with --seamless');
++    pass('Guache patch per profile, painted ramp with its splitAt, untouched extract ramp via --palette-mode and --recipe, generic fallback, --palette-variant default and --seamless');
++  } finally { await fs.rm(dir, { recursive: true, force: true }); }
++}
++
+ // Opt-in painted upgrades: brushMode "residual", valueGrouping and the painted alternative palettes.
+ async function checkPaintedUpgrades() {
+   const presets = JSON.parse(await fs.readFile('pipeline/presets.json', 'utf8'));
+@@ -843,6 +901,7 @@ async function checkNewRecipeFeatures() {
+ 
+   await checkArtDirection(scan, n);
+   await checkCliStyles();
++  await checkGuacheStyle();
+   await checkPaintedUpgrades();
+ 
+   // 5. Regression: 18/18 baselines (2.0, 2.1, 2.2) + 6/6 presets (2.6) bit-for-bit identical when new fields are absent.
+@@ -936,6 +995,119 @@ async function assertStudyRender(recipe) {
+   const [rgb, height] = await studyInputs(recipe);
+   assert.equal(sha256Rgba, sha256(stylize(rgb, height, recipe).pixels), `${recipe.id}: browser edit differs from CLI RGBA`);
+ }
++const storedRecipe = id => page.evaluate(key => JSON.parse(localStorage.getItem('texellab.2.recipes'))[key], id);
++const verifiedPng = () => page.waitForFunction(() => document.querySelector('.stage-image.pixelated').src.startsWith('data:image/png;base64,'));
++const exportZip = async name => {
++  await page.getByRole('button', { name: 'Exportar textura', exact: true }).click();
++  await page.getByRole('radio', { name: /Pacote completo/ }).check();
++  return unzipSync(await download(name, page.getByRole('button', { name: 'Baixar ZIP' }), '.zip'));
++};
++
++const linearByte = Float64Array.from({ length: 256 }, (_, i) => i <= 10 ? i / 255 / 12.92 : ((i / 255 + 0.055) / 1.055) ** 2.4);
++const lightness = rgba => Float64Array.from({ length: rgba.length / 4 }, (_, i) => {
++  const [r, g, b] = [0, 1, 2].map(c => linearByte[rgba[i * 4 + c]]);
++  return 0.2104542553 * Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b) +
++    0.793617785 * Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b) -
++    0.0040720468 * Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
++});
++// Pixels on the 10% steepest lightness edges of the 2x source, so every render is measured at the same places.
++function sourceEdges(rgba, n) {
++  const source = lightness(rgba), w = n * 2, mask = w - 1;
++  // Mean of a 4x4 block centered on the output pixel.
++  const mean = (x, y) => {
++    let sum = 0;
++    for (let j = -1; j <= 2; j++) for (let i = -1; i <= 2; i++) sum += source[((2 * y + j) & mask) * w + ((2 * x + i) & mask)];
++    return sum / 16;
++  };
++  const slope = Float64Array.from({ length: n * n }, (_, i) => {
++    const x = i % n, y = (i - x) / n;
++    return Math.hypot(mean(x + 1, y) - mean(x - 1, y), mean(x, y + 1) - mean(x, y - 1));
++  });
++  const limit = slope.slice().sort()[Math.floor(slope.length * 0.9)];
++  return [...slope.keys()].filter(i => slope[i] >= limit);
++}
++// Reported, never asserted. loose: 4-connected, wrapped components of up to 3 px per 10,000 px. edge: mean OKLab
++// lightness range (0-100) in the 3x3 window of each source edge. green: share of pixels with G 10% above R and B.
++function renderStats(rgba, n, edges) {
++  const total = n * n, at = (x, y) => ((y + n) % n) * n + (x + n) % n;
++  const color = i => rgba[i * 4] << 16 | rgba[i * 4 + 1] << 8 | rgba[i * 4 + 2];
++  const seen = new Uint8Array(total), queue = new Int32Array(total);
++  let loose = 0, edge = 0, green = 0;
++  for (let start = 0; start < total; start++) {
++    if (rgba[start * 4 + 1] > 1.1 * Math.max(rgba[start * 4], rgba[start * 4 + 2])) green++;
++    if (seen[start]) continue;
++    let size = 1;
++    seen[start] = 1; queue[0] = start;
++    for (let head = 0; head < size; head++) {
++      const x = queue[head] % n, y = (queue[head] - x) / n;
++      for (const q of [at(x - 1, y), at(x + 1, y), at(x, y - 1), at(x, y + 1)])
++        if (!seen[q] && color(q) === color(start)) { seen[q] = 1; queue[size++] = q; }
++    }
++    if (size <= 3) loose++;
++  }
++  const light = lightness(rgba);
++  for (const i of edges) {
++    const x = i % n, y = (i - x) / n;
++    let lo = Infinity, hi = -Infinity;
++    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
++      const v = light[at(x + dx, y + dy)];
++      lo = Math.min(lo, v); hi = Math.max(hi, v);
++    }
++    edge += hi - lo;
++  }
++  return { loose: 1e4 * loose / total, edge: 100 * edge / edges.length, green: 100 * green / total };
++}
++
++// Applies guache from the interface and from the command line to each study, with and without the seam,
++// replays the exported recipe.json, and reports how the picture changed from the published one.
++async function checkGuacheStudies(stylePicker) {
++  const dir = await fs.mkdtemp(path.join(tmpdir(), 'texellab-guache-ui-'));
++  const cli = async (id, ...args) => {
++    await promisify(execFile)(process.execPath, ['pipeline/cli.mjs', '--input', `public/materials/${id}/original.jpg`,
++      '--height', `public/materials/${id}/height.jpg`, '--preset', id, '--style', 'guache', '--out', dir, ...args]);
++    const recipe = JSON.parse(await fs.readFile(path.join(dir, 'recipe.json'), 'utf8'));
++    return { recipe, ...await checkPng(path.join(dir, 'illustrated.png'), recipe) };
++  };
++  const reset = () => page.getByRole('button', { name: 'Restaurar parâmetros', exact: true }).click();
++  try {
++    for (const m of materials) {
++      await page.getByRole('button', { name: 'Abrir ' + m.name, exact: true }).click();
++      await stylePicker.selectOption('guache');
++      await rendered();
++      const zip = await exportZip('browser-guache'), recipe = JSON.parse(text(zip['recipe.json']));
++      const styled = await checkPng(Buffer.from(zip['illustrated.png']), recipe), command = await cli(m.id);
++      for (const [key, value] of Object.entries(artStylePatch(m, 'guache'))) {
++        assert.deepEqual(recipe[key], value, `${m.id}: interface dropped ${key}`);
++        assert.deepEqual(command.recipe[key], value, `${m.id}: CLI dropped ${key}`);
++      }
++      assert.deepEqual(recipe.palette, [...PAINTED_PALETTES[m.id]]);
++      assert.equal(styled.sha256Rgba, command.sha256Rgba, `${m.id}: interface and CLI guache differ`);
++
++      await reset(); await verifiedPng();
++      await importRecipe(recipe); await rendered();
++      const again = await exportZip('browser-guache');
++      assert.deepEqual(again['illustrated.png'], zip['illustrated.png'], `${m.id}: recipe.json did not reproduce the guache PNG`);
++      assert.deepEqual(JSON.parse(text(again['recipe.json'])), recipe);
++
++      if (m.id === 'brick' || m.id === 'stone') {
++        await page.getByLabel('Costurar bordas').check();
++        assert.equal(await page.getByLabel('Modo da costura').inputValue(), 'periodic');
++        const sewn = await cli(m.id, '--seamless');
++        assert.notEqual(sewn.sha256Rgba, styled.sha256Rgba, `${m.id}: the seam changed nothing`);
++        assert.equal(sha256((await checkPng(Buffer.from((await snapshot()).split(',')[1], 'base64'), recipe)).pixels), sewn.sha256Rgba,
++          `${m.id}: interface and CLI guache differ with the seam on`);
++      }
++      await reset(); await verifiedPng();
++
++      const edges = sourceEdges((await studyInputs(m))[0], m.size);
++      const base = renderStats((await checkPng(`public/materials/${m.id}/illustrated.png`, m)).pixels, m.size, edges);
++      const wash = renderStats(styled.pixels, m.size, edges);
++      const change = (key, digits) => `${base[key].toFixed(digits)} -> ${wash[key].toFixed(digits)}`;
++      pass(`Guache ${m.id}: interface = CLI = recipe.json replay; loose components (1-3 px) per 10k px ${change('loose', 0)}, ` +
++        `edge contrast ${change('edge', 1)}${m.id === 'stone' ? `, green pixels (%) ${change('green', 1)}` : ''}`);
++    }
++  } finally { await fs.rm(dir, { recursive: true, force: true }); }
++}
+ 
+ async function checkCliInputs() {
+   const dir = await fs.mkdtemp(path.join(tmpdir(), 'texellab-smoke-'));
+@@ -1253,6 +1425,8 @@ try {
+   await rendered();
+   assert.deepEqual(await readPalette(), materials[0].palette);
+   await importRecipe(paintedRecipe);
++  // The file is read asynchronously and the previous blob is still on screen.
++  await page.waitForFunction(() => document.querySelector('.palette-variant select').value === 'painted');
+   assert.equal(await snapshot(), paintedView, 'The painted recipe.json did not restore the pixels');
+   assert.equal(await variantPicker.inputValue(), 'painted');
+   assert.equal(await page.getByLabel('Modo das pinceladas').inputValue(), 'residual');
+@@ -1303,6 +1477,80 @@ try {
+   await page.getByRole('button', { name: 'Restaurar parâmetros', exact: true }).click();
+   pass('Browser art shortcut, individual controls, full GPL/small JSON, replay and undo on a study');
+ 
++  assert.equal(await stylePicker.locator('option[value=guache]').textContent(), 'Guache limpo (Proposta)');
++  for (const target of [stylePicker, stylePicker.locator('option[value=guache]')])
++    assert.match(await target.getAttribute('title'), /TROCA a paleta/, 'Nothing warns that guache replaces the palette');
++  await checkGuacheStudies(stylePicker);
++
++  // Undo gives back the whole recipe: an edited odd ramp, its splitAt and every value that guache overwrites.
++  const polarity = page.getByLabel('Polaridade da altura');
++  const undoStyle = page.getByRole('button', { name: 'Desfazer estilo', exact: true });
++  await page.getByRole('button', { name: 'Abrir Pedra com musgo', exact: true }).click();
++  await countPicker.selectOption('15');
++  await page.getByLabel('Cor 15 da paleta', { exact: true }).fill('#b5ce86');
++  await slider('Traço vivo').fill('37');
++  await slider('Variação por peça').fill('22');
++  await polarity.selectOption('normal');
++  const beforeGuache = await snapshot(), editedStone = await storedRecipe('stone');
++  assert.deepEqual([editedStone.palette.length, editedStone.splitAt, editedStone.heightPolarity, editedStone.ink, editedStone.pieceVariation], [15, 7, 'normal', 37, 22]);
++  await stylePicker.selectOption('guache');
++  await rendered();
++  const guachedStone = await storedRecipe('stone');
++  assert.deepEqual(guachedStone, { ...editedStone, ...artStylePatch(editedStone, 'guache') }, 'Guache changed a field outside its patch');
++  assert.deepEqual([guachedStone.palette, guachedStone.splitAt], [[...PAINTED_PALETTES.stone], 8]);
++  await undoStyle.click();
++  assert.equal(await snapshot(), beforeGuache, 'Undo did not restore the pixels');
++  assert.deepEqual(await storedRecipe('stone'), editedStone, 'Undo did not restore the whole recipe');
++  assert.equal(await undoStyle.count(), 0);
++  await page.getByRole('button', { name: 'Restaurar parâmetros', exact: true }).click();
++  // Same over an extracted ramp, which guache must not replace.
++  await page.getByRole('button', { name: 'Abrir Tijolo aparente', exact: true }).click();
++  await page.getByLabel('Modo de paleta').selectOption('extract');
++  await page.getByLabel('Modo de tom do tijolo').selectOption('balanced');
++  await rendered();
++  const extractedBrick = await storedRecipe('brick');
++  await stylePicker.selectOption('guache');
++  await rendered();
++  const extractedGuache = await storedRecipe('brick');
++  assert.deepEqual([extractedGuache.palette, extractedGuache.splitAt, extractedGuache.paletteMode, extractedGuache.brickToneMode, extractedGuache.brushMode],
++    [brickPreset.palette, 0, 'extract', 'balanced', 'residual']);
++  await undoStyle.click();
++  assert.deepEqual(await storedRecipe('brick'), extractedBrick, 'Undo did not restore the extracted recipe');
++  await page.getByRole('button', { name: 'Restaurar parâmetros', exact: true }).click();
++  pass('Guache undo restores the whole recipe (deep equal), with an odd edited ramp and its splitAt; extract keeps its ramp; tooltips announce the palette swap');
++
++  // Height polarity, seam mode and linear downsampling have their own controls.
++  const stonePreset = materials.find(m => m.id === 'stone');
++  const sew = page.getByLabel('Costurar bordas'), seamMode = page.getByLabel('Modo da costura'), linearBox = page.getByLabel('Reduzir em luz linear');
++  await page.getByRole('button', { name: 'Abrir Pedra com musgo', exact: true }).click();
++  assert.deepEqual([await polarity.inputValue(), await linearBox.isChecked(), await seamMode.count()], ['', false, 0]);
++  for (const heightPolarity of ['auto', 'normal', 'inverted']) {
++    await polarity.selectOption(heightPolarity);
++    await assertStudyRender({ ...stonePreset, heightPolarity });
++    assert.equal((await storedRecipe('stone')).heightPolarity, heightPolarity);
++  }
++  await polarity.selectOption({ label: 'Legado (heurística por passe)' });
++  await verifiedPng();
++  assert(!('heightPolarity' in await storedRecipe('stone')), 'Legacy polarity must be a missing key');
++  await linearBox.check();
++  await assertStudyRender({ ...stonePreset, linearDownsample: true });
++  await linearBox.uncheck();
++  await verifiedPng();
++  await sew.check();
++  assert.equal(await seamMode.inputValue(), 'legacy');
++  await assertStudyRender({ ...stonePreset, seamless: true });
++  const legacySeam = await snapshot();
++  await seamMode.selectOption('periodic');
++  await assertStudyRender({ ...stonePreset, seamless: true, seamlessMode: 'periodic' });
++  assert.notEqual(await snapshot(), legacySeam, 'Seam mode had no effect with the seam on');
++  await sew.uncheck();
++  assert.equal(await seamMode.count(), 0, 'Seam mode is only meaningful with the seam on');
++  await assertStudyRender({ ...stonePreset, seamlessMode: 'periodic' });
++  const { sha256Rgba: unsewn } = await checkPng(Buffer.from((await snapshot()).split(',')[1], 'base64'), stonePreset);
++  assert.equal(unsewn, (await checkPng('public/materials/stone/illustrated.png', stonePreset)).sha256Rgba, 'Seam mode changed a preset without the seam');
++  await page.getByRole('button', { name: 'Restaurar parâmetros', exact: true }).click();
++  pass('Height polarity (legacy = missing key), linear downsampling and seam mode controls match the CLI and only appear when they apply');
++
+   await page.getByRole('button', { name: 'Abrir Pedra com musgo', exact: true }).click();
+   await countPicker.selectOption('15');
+   await page.getByLabel('Cor 15 da paleta', { exact: true }).fill('#b5ce86');
+@@ -1408,14 +1656,24 @@ try {
+   await advanced();
+   for (const [name, key] of paints) assert.equal(await slider(name).inputValue(), String(materials.find(m => m.id === 'wood')[key]));
+   assert.equal(await slider('Delight').inputValue(), '55'); assert.equal(await slider('Veios').inputValue(), '85');
+-  assert(await page.getByLabel('Costurar bordas').isChecked());
+-  await page.getByRole('button', { name: 'Exportar textura', exact: true }).click();
+-  const uploaded = await download('uploaded-result', page.getByRole('button', { name: 'Baixar PNG' }), '.png');
+-  const pixels = await sharp(uploaded).removeAlpha().raw().toBuffer();
+-  for (let i = 0; i < 256; i++) for (let c = 0; c < 3; c++) {
+-    assert.equal(pixels[(i * 256) * 3 + c], pixels[(i * 256 + 255) * 3 + c]);
+-    assert.equal(pixels[i * 3 + c], pixels[(255 * 256 + i) * 3 + c]);
+-  }
++  assert(await sew.isChecked());
++  assert.deepEqual([uploadedMeta.seamless, uploadedMeta.seamlessMode, await seamMode.inputValue()], [true, 'periodic', 'periodic']);
++  assert.equal(await polarity.count(), 0, 'Height polarity shown for a photo without a height map');
++  // New imports blend opposite edges without copying them; the legacy mode still matches both borders exactly.
++  const unmatchedBorder = async () => {
++    await page.getByRole('button', { name: 'Exportar textura', exact: true }).click();
++    const uploaded = await download('uploaded-result', page.getByRole('button', { name: 'Baixar PNG' }), '.png');
++    const pixels = await sharp(uploaded).removeAlpha().raw().toBuffer();
++    let count = 0;
++    for (let i = 0; i < 256; i++) for (let c = 0; c < 3; c++)
++      count += Number(pixels[(i * 256) * 3 + c] !== pixels[(i * 256 + 255) * 3 + c]) + Number(pixels[i * 3 + c] !== pixels[(255 * 256 + i) * 3 + c]);
++    return count;
++  };
++  assert(await unmatchedBorder() > 0, 'A new import duplicated its border');
++  await seamMode.selectOption('legacy');
++  await rendered();
++  assert.equal(await unmatchedBorder(), 0, 'The legacy seam did not match the borders');
++  await seamMode.selectOption('periodic');
+   pass('Upload validation, extract-by-default import options, real photo processing, persistent material, and optional matched borders');
+   await stylePicker.selectOption('quake');
+   assert.equal(await page.getByLabel('Modo de paleta').inputValue(), 'extract');
+@@ -1424,13 +1682,30 @@ try {
+   await page.getByRole('button', { name: 'Desfazer estilo', exact: true }).click();
+   assert.equal(await slider('Hue shift').inputValue(), '50');
+   pass('Quake keeps the imported-photo palette mode and undo restores its hue shift');
++  const uploadedRecipe = await storedRecipe(uploadedMeta.id);
++  await stylePicker.selectOption('guache');
++  await rendered();
++  const uploadedGuache = await storedRecipe(uploadedMeta.id);
++  assert.deepEqual([uploadedGuache.paletteMode, uploadedGuache.palette, uploadedGuache.brushMode], ['extract', uploadedMeta.palette, 'residual']);
++  await undoStyle.click();
++  assert.deepEqual(await storedRecipe(uploadedMeta.id), uploadedRecipe, 'Undo did not restore the imported recipe');
++  await page.getByRole('button', { name: 'Importar textura', exact: true }).click();
++  await page.getByLabel('Arquivo da textura').setInputFiles('public/materials/plaster/original.jpg');
++  await page.getByLabel('Aproximar bordas para repetição').uncheck();
++  await page.getByRole('button', { name: 'Abrir no laboratório' }).click();
++  await page.waitForFunction(() => JSON.parse(localStorage.getItem('texellab.2.materials'))[1]?.result, undefined, { timeout: 20000 });
++  const unsewnMeta = await page.evaluate(() => JSON.parse(localStorage.getItem('texellab.2.materials'))[1]);
++  assert.deepEqual([unsewnMeta.seamless, unsewnMeta.seamlessMode, await seamMode.count()], [false, 'periodic', 0]);
++  await sew.check();
++  assert.equal(await seamMode.inputValue(), 'periodic');
++  pass('Guache keeps the extracted ramp of an imported photo, and imports start in the periodic seam mode even with the seam off');
+ 
+   // A material saved by version 2.0 (boolean delight, no 2.1 fields) keeps its stored picture and neutral parameters.
+   const legacyWood = JSON.parse(await fs.readFile('scripts/baseline-2.1.json', 'utf8')).recipes.find(m => m.id === 'wood');
+   await page.evaluate(wood => {
+     const [m] = JSON.parse(localStorage.getItem('texellab.2.materials'));
+     for (const key of ['zoom', 'cropX', 'cropY', 'calm', 'grain', 'grainAxis', 'grout', 'brush', 'ao', 'strokes', 'ink', 'volume',
+-      'paletteMode', 'hueShift', 'delightUniform', 'splitMode', 'minSpan', 'extractedPalette']) delete m[key];
++      'paletteMode', 'hueShift', 'delightUniform', 'splitMode', 'minSpan', 'seamlessMode', 'extractedPalette']) delete m[key];
+     localStorage.setItem('texellab.2.materials', JSON.stringify([{ ...m, id: 'local-legacy', name: 'Legado 2.0', delight: true, seamless: false }]));
+     localStorage.setItem('texellab.2.recipes', JSON.stringify({ wood, plaster: { profile: 'plaster', size: 256, simplify: 70, relief: 27, dither: 12, palette: ['#484238', '#645647', '#817357', '#9e906a', '#b4a781', '#c7bf99', '#dad0af', '#e9e0c6'], seamless: false, delight: false } }));
+   }, legacyWood);
+diff --git a/src/App.tsx b/src/App.tsx
+index e8afc7a..4da4d79 100644
+--- a/src/App.tsx
++++ b/src/App.tsx
+@@ -100,7 +100,11 @@ export default function App() {
+       if (!active) { URL.revokeObjectURL(next); return }
+       url = next; setCropped({ id: material.id, url: next })
+     }, () => { /* The full image remains as the comparison. */ })
+-    return () => { active = false; if (url) window.setTimeout(() => URL.revokeObjectURL(url), 4000) }
++    return () => {
++      active = false
++      // Forget the crop when its URL expires, or reopening the material later would load a dead image.
++      if (url) window.setTimeout(() => { setCropped(last => last.url === url ? { id: '', url: '' } : last); URL.revokeObjectURL(url) }, 4000)
++    }
+   }, [material.id, material.original, recipe.zoom, recipe.cropX, recipe.cropY])
+ 
+   function navigate(next: Page) {
+diff --git a/src/components/Dialogs.tsx b/src/components/Dialogs.tsx
+index 8734bbe..b5930f7 100644
+--- a/src/components/Dialogs.tsx
++++ b/src/components/Dialogs.tsx
+@@ -57,7 +57,7 @@ export function ImportDialog({ presets, onImport, onClose }: { presets: Material
+       ? { paletteMode: 'extract' as const, hueShift, delightUniform, splitMode, minSpan }
+       : { paletteMode: 'profile' as const, delightUniform: false, splitMode: 'legacy' as const, minSpan: 0 }
+     onImport({ ...source, ...extractOpts, custom: true, id: `local-${Date.now()}`, name: name.trim() || 'Minha textura', original: photo,
+-      result: '', heightMap: null, size: 256, zoom: 1, cropX: 0.5, cropY: 0.5, delight: delight ? 55 : 0, seamless,
++      result: '', heightMap: null, size: 256, zoom: 1, cropX: 0.5, cropY: 0.5, delight: delight ? 55 : 0, seamless, seamlessMode: 'periodic',
+       source: { source: 'Arquivo local', name: name.trim(), url: '', authors: ['Arquivo do usuário'], license: 'Definida pelo usuário' } })
+   }
+   const paletteChoices: { id: PaletteMode; title: string; note: string; icon: typeof Pipette }[] = [
+diff --git a/src/components/Workbench.tsx b/src/components/Workbench.tsx
+index a000268..b7ea64b 100644
+--- a/src/components/Workbench.tsx
++++ b/src/components/Workbench.tsx
+@@ -1,6 +1,6 @@
+ import { useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react'
+ import { ArrowLeftRight, Check, ChevronDown, ChevronLeft, ChevronRight, Columns2, Download, Expand, FileImage, FileJson, Grid3X3, Image as ImageIcon, LoaderCircle, LocateFixed, MoveHorizontal, MoveVertical, Paintbrush, RotateCcw, Scan, Settings2, SlidersHorizontal, Spline } from 'lucide-react'
+-import { artStylePatch, PAINTED_PALETTES, paletteVariantPatch, resizePalette, supportsPieceVariation, type ArtStyle, type KuwaharaMode } from '../../pipeline/engine.mjs'
++import { artStylePatch, PAINTED_PALETTES, paletteVariantPatch, resizePalette, supportsPieceVariation, type ArtStyle, type HeightPolarity, type KuwaharaMode, type SeamlessMode } from '../../pipeline/engine.mjs'
+ import { getRecipe, type BrickToneMode, type BrushMode, type GrainAxis, type Material, type PaletteMode, type Recipe, type SplitMode, type View } from '../types'
+ import { presets, references } from '../data/materials'
+ import { openRecipe } from '../lib/files'
+@@ -142,11 +142,12 @@ const axes: { id: GrainAxis; title: string; icon?: typeof MoveHorizontal; label?
+   { id: 'local', title: 'Veios locais', icon: Spline, label: 'Local' },
+ ]
+ 
+-const artStyles = [
++const artStyles: { id: ArtStyle; title: string; hint?: string }[] = [
+   { id: 'quake', title: 'Quake (sombrio)' },
+   { id: 'bof3', title: 'Breath of Fire III (pixel limpo)' },
+   { id: 'warcraft3', title: 'Warcraft III (pintado)' },
+-] as const
++  { id: 'guache', title: 'Guache limpo (Proposta)', hint: 'TROCA a paleta atual pela paleta pintada do perfil. Só mantém a paleta em "Extrair da foto".' },
++]
+ 
+ const samePalette = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((c, i) => c.toLowerCase() === b[i].toLowerCase())
+ 
+@@ -244,10 +245,10 @@ export function Inspector({ material, recipe, displayPalette, busy, onChange, on
+             {beforeStyle && <button type="button" className="text-button" onClick={() => {
+               onChange(beforeStyle); clearStyle(); notify('Parâmetros anteriores ao estilo restaurados.')
+             }}>Desfazer estilo</button>}</div>
+-          <span className="select-wrap"><select id="art-style" value="" title="Aplica o estilo sobre o material atual, sem trocar o modo de paleta"
+-            onChange={e => applyStyle(e.target.value as ArtStyle)}>
++          <span className="select-wrap"><select id="art-style" value="" onChange={e => applyStyle(e.target.value as ArtStyle)}
++            title={'Aplica o estilo sobre o material atual. Quake, Breath of Fire III e Warcraft III não trocam o modo de paleta. Guache limpo TROCA a paleta atual pela paleta pintada do perfil, exceto em "Extrair da foto".'}>
+             <option value="" disabled>Aplicar um estilo</option>
+-            {artStyles.map(({ id, title }) => <option key={id} value={id}>{title}</option>)}
++            {artStyles.map(({ id, title, hint }) => <option key={id} value={id} title={hint}>{title}</option>)}
+           </select><ChevronDown size={12} /></span>
+         </div>
+       </div>
+@@ -259,6 +260,8 @@ export function Inspector({ material, recipe, displayPalette, busy, onChange, on
+           <RangeField name="Delight" value={recipe.delight} onChange={delight => set({ delight })} hint="Uniformiza variações amplas de brilho, para que um tijolo mais escuro ou uma mancha não carimbe o mosaico. Acima de 55% o raio também encurta." />
+           <RangeField name="Zona morta" value={recipe.calm} onChange={calm => set({ calm })} hint="Achata o que é calmo: diferenças de cor e de altura abaixo do limiar colapsam na cor dominante antes do filtro." />
+           <RangeField name="Simplificação" value={recipe.simplify} onChange={simplify => set({ simplify })} hint="Agrupa a superfície em formas maiores sem apagar as bordas de cor." />
++          <label className="check-field" title="Reduz a cor e a altura da origem em luz linear antes de voltar a sRGB. Desligado, usa a reamostragem legada.">
++            <input type="checkbox" checked={recipe.linearDownsample === true} onChange={e => set({ linearDownsample: e.target.checked })} /><span>Reduzir em luz linear</span></label>
+           <label className="field-stack span-full"><span>Kuwahara</span><span className="select-wrap"><select aria-label="Modo Kuwahara" value={recipe.kuwaharaMode ?? 'legacy'}
+             onChange={e => set({ kuwaharaMode: e.target.value as KuwaharaMode })}>
+             <option value="legacy">Legado (quadrante vencedor)</option>
+@@ -279,6 +282,14 @@ export function Inspector({ material, recipe, displayPalette, busy, onChange, on
+           <RangeField name="Brush Carvão" value={recipe.brush} onChange={brush => set({ brush })} hint="Substitui a trama Bayer por cerdas secas ao longo das bordas. A largura da faixa depende do Dithering." />
+           {recipe.dither === 0 && recipe.brush > 0 && <p className="brush-hint">Aumente o Dithering para ver o carvão. As pinceladas funcionam sem ele.</p>}
+           <RangeField name="Rejunte" value={recipe.grout} onChange={grout => set({ grout })} hint="Limpa os pixels intermediários das bordas e traça uma linha contínua de 1 px nos vales estreitos." />
++          {material.heightMap && <label className="field-stack span-full"><span>Polaridade da altura</span><span className="select-wrap"><select aria-label="Polaridade da altura" value={recipe.heightPolarity ?? ''}
++            title="Define se o branco do mapa de altura é relevo ou fundo. Em Legado, cada passe usa a própria heurística."
++            onChange={e => set({ heightPolarity: (e.target.value || undefined) as HeightPolarity | undefined })}>
++            <option value="">Legado (heurística por passe)</option>
++            <option value="auto">Auto (detecta mapa invertido)</option>
++            <option value="normal">Normal (branco é relevo)</option>
++            <option value="inverted">Invertido (branco é fundo)</option>
++          </select><ChevronDown size={12} /></span></label>}
+           {recipe.profile === 'brick' && <label className="field-stack span-full"><span>Tom do tijolo</span><span className="select-wrap"><select aria-label="Modo de tom do tijolo" value={recipe.brickToneMode ?? 'legacy'}
+             onChange={e => set({ brickToneMode: e.target.value as BrickToneMode })}>
+             <option value="legacy">Legado (mapa de altura)</option>
+@@ -294,6 +305,12 @@ export function Inspector({ material, recipe, displayPalette, busy, onChange, on
+             <input type="checkbox" checked={recipe.smoothNoise === true} onChange={e => set({ smoothNoise: e.target.checked })} /><span>Ruído suave (quintic)</span></label>
+           <label className="check-field" title="Aproxima as bordas opostas em uma faixa de 6%. Útil quando o recorte não repete sozinho; confira no mosaico.">
+             <input type="checkbox" checked={recipe.seamless} onChange={e => set({ seamless: e.target.checked })} /><span>Costurar bordas</span></label>
++          {recipe.seamless && <label className="field-stack span-full"><span>Modo da costura</span><span className="select-wrap"><select aria-label="Modo da costura" value={recipe.seamlessMode ?? 'legacy'}
++            title="Os dois modos aproximam as bordas opostas. Legado também copia a primeira linha e a primeira coluna sobre as últimas."
++            onChange={e => set({ seamlessMode: e.target.value as SeamlessMode })}>
++            <option value="legacy">Legado (iguala as bordas)</option>
++            <option value="periodic">Periódico (não duplica pixels)</option>
++          </select><ChevronDown size={12} /></span></label>}
+         </div>
+         <div className="inspector-section" role="group" aria-label="Cor e extração">
+           <h3 className="section-label">Cor e extração</h3>

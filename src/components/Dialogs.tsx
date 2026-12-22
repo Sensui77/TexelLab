@@ -57,7 +57,7 @@ export function ImportDialog({ presets, onImport, onClose }: { presets: Material
       ? { paletteMode: 'extract' as const, hueShift, delightUniform, splitMode, minSpan }
       : { paletteMode: 'profile' as const, delightUniform: false, splitMode: 'legacy' as const, minSpan: 0 }
     onImport({ ...source, ...extractOpts, custom: true, id: `local-${Date.now()}`, name: name.trim() || 'Minha textura', original: photo,
-      result: '', heightMap: null, size: 256, zoom: 1, cropX: 0.5, cropY: 0.5, delight: delight ? 55 : 0, seamless,
+      result: '', heightMap: null, size: 256, zoom: 1, cropX: 0.5, cropY: 0.5, delight: delight ? 55 : 0, seamless, seamlessMode: 'periodic',
       source: { source: 'Arquivo local', name: name.trim(), url: '', authors: ['Arquivo do usuário'], license: 'Definida pelo usuário' } })
   }
   const paletteChoices: { id: PaletteMode; title: string; note: string; icon: typeof Pipette }[] = [

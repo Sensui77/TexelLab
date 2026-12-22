@@ -100,7 +100,11 @@ export default function App() {
       if (!active) { URL.revokeObjectURL(next); return }
       url = next; setCropped({ id: material.id, url: next })
     }, () => { /* The full image remains as the comparison. */ })
-    return () => { active = false; if (url) window.setTimeout(() => URL.revokeObjectURL(url), 4000) }
+    return () => {
+      active = false
+      // Forget the crop when its URL expires, or reopening the material later would load a dead image.
+      if (url) window.setTimeout(() => { setCropped(last => last.url === url ? { id: '', url: '' } : last); URL.revokeObjectURL(url) }, 4000)
+    }
   }, [material.id, material.original, recipe.zoom, recipe.cropX, recipe.cropY])
 
   function navigate(next: Page) {

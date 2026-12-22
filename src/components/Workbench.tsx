@@ -1,6 +1,6 @@
 import { useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react'
 import { ArrowLeftRight, Check, ChevronDown, ChevronLeft, ChevronRight, Columns2, Download, Expand, FileImage, FileJson, Grid3X3, Image as ImageIcon, LoaderCircle, LocateFixed, MoveHorizontal, MoveVertical, Paintbrush, RotateCcw, Scan, Settings2, SlidersHorizontal, Spline } from 'lucide-react'
-import { artStylePatch, PAINTED_PALETTES, paletteVariantPatch, resizePalette, supportsPieceVariation, type ArtStyle, type KuwaharaMode } from '../../pipeline/engine.mjs'
+import { artStylePatch, PAINTED_PALETTES, paletteVariantPatch, resizePalette, supportsPieceVariation, type ArtStyle, type HeightPolarity, type KuwaharaMode, type SeamlessMode } from '../../pipeline/engine.mjs'
 import { getRecipe, type BrickToneMode, type BrushMode, type GrainAxis, type Material, type PaletteMode, type Recipe, type SplitMode, type View } from '../types'
 import { presets, references } from '../data/materials'
 import { openRecipe } from '../lib/files'
@@ -142,11 +142,12 @@ const axes: { id: GrainAxis; title: string; icon?: typeof MoveHorizontal; label?
   { id: 'local', title: 'Veios locais', icon: Spline, label: 'Local' },
 ]
 
-const artStyles = [
+const artStyles: { id: ArtStyle; title: string; hint?: string }[] = [
   { id: 'quake', title: 'Quake (sombrio)' },
   { id: 'bof3', title: 'Breath of Fire III (pixel limpo)' },
   { id: 'warcraft3', title: 'Warcraft III (pintado)' },
-] as const
+  { id: 'guache', title: 'Guache limpo (Proposta)', hint: 'TROCA a paleta atual pela paleta pintada do perfil. Só mantém a paleta em "Extrair da foto".' },
+]
 
 const samePalette = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((c, i) => c.toLowerCase() === b[i].toLowerCase())
 
@@ -244,10 +245,10 @@ export function Inspector({ material, recipe, displayPalette, busy, onChange, on
             {beforeStyle && <button type="button" className="text-button" onClick={() => {
               onChange(beforeStyle); clearStyle(); notify('Parâmetros anteriores ao estilo restaurados.')
             }}>Desfazer estilo</button>}</div>
-          <span className="select-wrap"><select id="art-style" value="" title="Aplica o estilo sobre o material atual, sem trocar o modo de paleta"
-            onChange={e => applyStyle(e.target.value as ArtStyle)}>
+          <span className="select-wrap"><select id="art-style" value="" onChange={e => applyStyle(e.target.value as ArtStyle)}
+            title={'Aplica o estilo sobre o material atual. Quake, Breath of Fire III e Warcraft III não trocam o modo de paleta. Guache limpo TROCA a paleta atual pela paleta pintada do perfil, exceto em "Extrair da foto".'}>
             <option value="" disabled>Aplicar um estilo</option>
-            {artStyles.map(({ id, title }) => <option key={id} value={id}>{title}</option>)}
+            {artStyles.map(({ id, title, hint }) => <option key={id} value={id} title={hint}>{title}</option>)}
           </select><ChevronDown size={12} /></span>
         </div>
       </div>
@@ -259,6 +260,8 @@ export function Inspector({ material, recipe, displayPalette, busy, onChange, on
           <RangeField name="Delight" value={recipe.delight} onChange={delight => set({ delight })} hint="Uniformiza variações amplas de brilho, para que um tijolo mais escuro ou uma mancha não carimbe o mosaico. Acima de 55% o raio também encurta." />
           <RangeField name="Zona morta" value={recipe.calm} onChange={calm => set({ calm })} hint="Achata o que é calmo: diferenças de cor e de altura abaixo do limiar colapsam na cor dominante antes do filtro." />
           <RangeField name="Simplificação" value={recipe.simplify} onChange={simplify => set({ simplify })} hint="Agrupa a superfície em formas maiores sem apagar as bordas de cor." />
+          <label className="check-field" title="Reduz a cor e a altura da origem em luz linear antes de voltar a sRGB. Desligado, usa a reamostragem legada.">
+            <input type="checkbox" checked={recipe.linearDownsample === true} onChange={e => set({ linearDownsample: e.target.checked })} /><span>Reduzir em luz linear</span></label>
           <label className="field-stack span-full"><span>Kuwahara</span><span className="select-wrap"><select aria-label="Modo Kuwahara" value={recipe.kuwaharaMode ?? 'legacy'}
             onChange={e => set({ kuwaharaMode: e.target.value as KuwaharaMode })}>
             <option value="legacy">Legado (quadrante vencedor)</option>
@@ -279,6 +282,14 @@ export function Inspector({ material, recipe, displayPalette, busy, onChange, on
           <RangeField name="Brush Carvão" value={recipe.brush} onChange={brush => set({ brush })} hint="Substitui a trama Bayer por cerdas secas ao longo das bordas. A largura da faixa depende do Dithering." />
           {recipe.dither === 0 && recipe.brush > 0 && <p className="brush-hint">Aumente o Dithering para ver o carvão. As pinceladas funcionam sem ele.</p>}
           <RangeField name="Rejunte" value={recipe.grout} onChange={grout => set({ grout })} hint="Limpa os pixels intermediários das bordas e traça uma linha contínua de 1 px nos vales estreitos." />
+          {material.heightMap && <label className="field-stack span-full"><span>Polaridade da altura</span><span className="select-wrap"><select aria-label="Polaridade da altura" value={recipe.heightPolarity ?? ''}
+            title="Define se o branco do mapa de altura é relevo ou fundo. Em Legado, cada passe usa a própria heurística."
+            onChange={e => set({ heightPolarity: (e.target.value || undefined) as HeightPolarity | undefined })}>
+            <option value="">Legado (heurística por passe)</option>
+            <option value="auto">Auto (detecta mapa invertido)</option>
+            <option value="normal">Normal (branco é relevo)</option>
+            <option value="inverted">Invertido (branco é fundo)</option>
+          </select><ChevronDown size={12} /></span></label>}
           {recipe.profile === 'brick' && <label className="field-stack span-full"><span>Tom do tijolo</span><span className="select-wrap"><select aria-label="Modo de tom do tijolo" value={recipe.brickToneMode ?? 'legacy'}
             onChange={e => set({ brickToneMode: e.target.value as BrickToneMode })}>
             <option value="legacy">Legado (mapa de altura)</option>
@@ -294,6 +305,12 @@ export function Inspector({ material, recipe, displayPalette, busy, onChange, on
             <input type="checkbox" checked={recipe.smoothNoise === true} onChange={e => set({ smoothNoise: e.target.checked })} /><span>Ruído suave (quintic)</span></label>
           <label className="check-field" title="Aproxima as bordas opostas em uma faixa de 6%. Útil quando o recorte não repete sozinho; confira no mosaico.">
             <input type="checkbox" checked={recipe.seamless} onChange={e => set({ seamless: e.target.checked })} /><span>Costurar bordas</span></label>
+          {recipe.seamless && <label className="field-stack span-full"><span>Modo da costura</span><span className="select-wrap"><select aria-label="Modo da costura" value={recipe.seamlessMode ?? 'legacy'}
+            title="Os dois modos aproximam as bordas opostas. Legado também copia a primeira linha e a primeira coluna sobre as últimas."
+            onChange={e => set({ seamlessMode: e.target.value as SeamlessMode })}>
+            <option value="legacy">Legado (iguala as bordas)</option>
+            <option value="periodic">Periódico (não duplica pixels)</option>
+          </select><ChevronDown size={12} /></span></label>}
         </div>
         <div className="inspector-section" role="group" aria-label="Cor e extração">
           <h3 className="section-label">Cor e extração</h3>
